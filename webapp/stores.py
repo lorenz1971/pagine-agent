@@ -1,0 +1,114 @@
+"""Accesso a registro (Google Drive) e stato (repository GitHub) per la web app.
+
+- Registro: reg<anno>.csv nella cartella Drive della pagina. Scrittura con
+  controllo md5: se il file e' cambiato dopo la lettura, la scrittura viene rifiutata.
+- Stato: state/<TAG>.json nel repository. Scrittura con sha: stessa protezione.
+"""
+import base64
+import io
+import json
+import urllib.error
+import urllib.request
+
+from pagine_agent.registry import read_csv, write_csv
+
+
+class ConflictError(Exception):
+    """Il file e' stato modificato da un altro processo: ricaricare e riprovare."""
+
+
+class DriveRegistry:
+    def __init__(self, service, folder_id, file_name):
+        self.service = service
+        self.folder_id = folder_id
+        self.file_name = file_name
+        self._file_id = None
+
+    def _find_id(self):
+        if self._file_id is None:
+            resp = self.service.files().list(
+                q=f"'{self.folder_id}' in parents and name = '{self.file_name}' and trashed = false",
+                fields="files(id, name)").execute()
+            files = resp.get("files", [])
+            if not files:
+                raise FileNotFoundError(f"{self.file_name} non trovato su Drive")
+            self._file_id = files[0]["id"]
+        return self._file_id
+
+    def _meta(self):
+        return self.service.files().get(fileId=self._find_id(), fields="md5Checksum").execute()
+
+    def load(self):
+        """Restituisce (testo, md5) del registro."""
+        from googleapiclient.http import MediaIoBaseDownload
+        request = self.service.files().get_media(fileId=self._find_id())
+        buf = io.BytesIO()
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        text = buf.getvalue().decode("utf-8-sig")
+        return text, self._meta().get("md5Checksum")
+
+    def save(self, text, expected_md5):
+        from googleapiclient.http import MediaIoBaseUpload
+        if self._meta().get("md5Checksum") != expected_md5:
+            raise ConflictError("Il registro su Drive e' cambiato nel frattempo: ricarica la pagina")
+        media = MediaIoBaseUpload(io.BytesIO(text.encode("utf-8-sig")), mimetype="text/csv")
+        self.service.files().update(fileId=self._find_id(), media_body=media).execute()
+
+
+class GitHubState:
+    def __init__(self, token, repo, branch="main", api="https://api.github.com"):
+        self.token = token
+        self.repo = repo
+        self.branch = branch
+        self.api = api
+
+    def _request(self, method, path, payload=None):
+        url = f"{self.api}/repos/{self.repo}/contents/{path}"
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "pagine-agent-webapp",
+            "Content-Type": "application/json",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=20) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 409:
+                raise ConflictError("Lo stato e' cambiato nel frattempo: ricarica la pagina") from exc
+            raise
+
+    def load(self, tag):
+        """Restituisce (dizionario di stato, sha). Dizionario vuoto se il file non esiste."""
+        try:
+            data = self._request("GET", f"state/{tag}.json?ref={self.branch}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return {}, None
+            raise
+        text = base64.b64decode(data["content"]).decode("utf-8")
+        return json.loads(text or "{}"), data["sha"]
+
+    def save(self, tag, state, sha, message):
+        content = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        payload = {"message": message, "branch": self.branch,
+                   "content": base64.b64encode(content.encode("utf-8")).decode("ascii")}
+        if sha:
+            payload["sha"] = sha
+        self._request("PUT", f"state/{tag}.json", payload)
+
+
+def drive_service(service_account_json):
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    info = json.loads(service_account_json)
+    creds = service_account.Credentials.from_service_account_info(
+        info, scopes=["https://www.googleapis.com/auth/drive"])
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+__all__ = ["DriveRegistry", "GitHubState", "ConflictError", "drive_service", "read_csv", "write_csv"]

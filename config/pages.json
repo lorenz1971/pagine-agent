@@ -1,0 +1,24 @@
+{
+  "timezone": "Europe/Rome",
+  "state_dir": "state",
+  "grace_minutes": 30,
+  "retry_minutes": 30,
+  "pages": [
+    {
+      "tag": "SdS",
+      "page_id": "1430182283507946",
+      "registry_file": "reg2026.csv",
+      "drive_folder_id": "1mjR6g7poVRDzTMLtcObzQDRMwGPbFTXb",
+      "token_env": "FB_TOKEN_SDS",
+      "ai_label": true
+    },
+    {
+      "tag": "CdL",
+      "page_id": "860137250508130",
+      "registry_file": "reg2026.csv",
+      "drive_folder_id": "1dOX9vC3fn7EGvfoEIQKLw9HkMjnBUnkQ",
+      "token_env": "FB_TOKEN_CDL",
+      "ai_label": true
+    }
+  ]
+}

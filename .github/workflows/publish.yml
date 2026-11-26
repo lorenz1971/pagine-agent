@@ -1,0 +1,49 @@
+name: publish
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# un solo ciclo alla volta: evita pubblicazioni doppie
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pip install -r requirements.txt
+
+      - name: Ciclo di pubblicazione
+        env:
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+          FB_TOKEN_SDS: ${{ secrets.FB_TOKEN_SDS }}
+          FB_TOKEN_CDL: ${{ secrets.FB_TOKEN_CDL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m pagine_agent
+
+      - name: Salva lo stato
+        run: |
+          git config user.name "pagine-agent"
+          git config user.email "pagine-agent@users.noreply.github.com"
+          git add state/
+          if git diff --cached --quiet; then
+            echo "Nessuna modifica allo stato"
+          else
+            git commit -m "state: aggiornamento pubblicazioni"
+            git pull --rebase
+            git push
+          fi

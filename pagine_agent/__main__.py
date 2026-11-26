@@ -1,0 +1,82 @@
+"""Entry point: python -m pagine_agent [--only SdS] [--dry-run] [--local-root DIR --now ISO]
+
+Variabili d'ambiente (GitHub Secrets in produzione):
+  FB_TOKEN_SDS, FB_TOKEN_CDL   token di Pagina (uno per pagina; nomi in config/pages.json)
+  GDRIVE_SA_JSON               chiave JSON del service account Google Drive
+  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   avvisi (opzionali)
+"""
+import argparse
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime
+
+from .facebook import FacebookPage
+from .media import LocalSource
+from .runner import run_cycle, telegram_notifier
+
+
+class DryRunFacebook:
+    """Non pubblica: stampa cosa farebbe."""
+
+    def __init__(self, tag):
+        self.tag = tag
+
+    def publish(self, text, images=(), video=None):
+        media = video or (images[0] if images else "solo testo")
+        print(f"[dry-run {self.tag}] pubblicherei: {media}\n{text}\n---")
+        return "dry-run"
+
+    def first_comment(self, post_id, message):
+        print(f"[dry-run {self.tag}] primo commento: {message}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="pagine_agent")
+    parser.add_argument("--config", default="config/pages.json")
+    parser.add_argument("--only", help="tag di una sola pagina (es. SdS)")
+    parser.add_argument("--dry-run", action="store_true", help="non pubblica, non scrive lo stato")
+    parser.add_argument("--local-root", help="prove: cartella con <TAG>/ contenente reg, Images, Video, Text")
+    parser.add_argument("--now", help="data e ora ISO per le prove, es. 2026-11-26T19:30:00+01:00")
+    args = parser.parse_args(argv)
+
+    with open(args.config, encoding="utf-8") as handle:
+        config = json.load(handle)
+    pages = [p for p in config["pages"] if not args.only or p["tag"] == args.only]
+    if not pages:
+        print("Nessuna pagina selezionata")
+        return 1
+
+    if args.dry_run:
+        config["state_dir"] = tempfile.mkdtemp(prefix="pagine-dry-")
+
+    if args.local_root:
+        sources = {p["tag"]: LocalSource(os.path.join(args.local_root, p["tag"])) for p in pages}
+    else:
+        from .drive import DriveSource
+        cache = os.path.join(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()), "pagine-cache")
+        sa_json = os.environ["GDRIVE_SA_JSON"]
+        sources = {p["tag"]: DriveSource(p["drive_folder_id"], sa_json, os.path.join(cache, p["tag"]))
+                   for p in pages}
+
+    def fb_factory(page):
+        if args.dry_run:
+            return DryRunFacebook(page["tag"])
+        token = os.environ.get(page["token_env"], "")
+        return FacebookPage(page["page_id"], token, ai_label=page.get("ai_label", True))
+
+    notify = None if args.dry_run else telegram_notifier(
+        os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", ""))
+    now = datetime.fromisoformat(args.now) if args.now else None
+
+    results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify)
+    if not results:
+        print("Nessuna riga da pubblicare in questo ciclo")
+    for tag, day, kind, outcome in results:
+        print(f"{tag} giorno {day} {kind}: {outcome}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
