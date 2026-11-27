@@ -20,9 +20,10 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
+from pagine_agent.media import MediaError, MediaResolver
 from pagine_agent.registry import Row, occurrences, read_csv, write_csv
 from webapp.stores import ConflictError
 
@@ -33,7 +34,7 @@ SESSION_COOKIE = "pa_session"
 
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
-               calendar_year=2026, auth_user=None, auth_password=None):
+               calendar_year=2026, auth_user=None, auth_password=None, media_for=None):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
@@ -99,6 +100,35 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     def today():
         return datetime.now(tz).timetuple().tm_yday
 
+    def media_listing(page):
+        """{Images: {nome: (id, mime)}, Video: {...}} della pagina; vuoto se non disponibile."""
+        if media_for is None:
+            return {}
+        try:
+            media = media_for(page)
+            return {"Images": media.list("Images"), "Video": media.list("Video")}
+        except Exception:
+            return {}
+
+    def preview_cell(tag, row, occ, listing):
+        folder = {"Post": "Images", "Video": "Video"}.get(row.kind)
+        if not folder or not listing:
+            return "<td>—</td>"
+        try:
+            asset = MediaResolver(_NameSource(listing)).media(
+                row.day, row.kind, occ[row.index], media_name=row.media)
+        except MediaError:
+            return '<td><span class="badge b-fail">file doppio</span></td>'
+        if asset is None:
+            return '<td><span class="mut">manca</span></td>'
+        file_id, _mime = listing[folder][asset.path]
+        url = f"/p/{h(tag)}/file/{h(file_id)}"
+        if folder == "Images":
+            return (f'<td><a href="{url}" target="_blank">'
+                    f'<img src="{url}" alt="" style="max-width:160px;max-height:120px"></a></td>')
+        return (f'<td><video src="{url}" controls preload="metadata" '
+                f'style="max-width:240px"></video></td>')
+
     @app.get("/", response_class=HTMLResponse)
     def home(_=Depends(require_auth)):
         items = "".join(
@@ -157,6 +187,15 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             body.append("</tr></table>")
         return page_html(f"Calendario {tag}", "".join(body))
 
+    @app.get("/p/{tag}/file/{file_id}")
+    def media_file(tag: str, file_id: str, _=Depends(require_auth)):
+        page = page_or_404(tag)
+        listing = media_listing(page)
+        allowed = {fid: mime for folder in listing.values() for fid, mime in folder.values()}
+        if file_id not in allowed:
+            raise HTTPException(status_code=404, detail="File non trovato")
+        return Response(content=media_for(page).download(file_id), media_type=allowed[file_id])
+
     @app.get("/p/{tag}", response_class=HTMLResponse)
     def day_view(tag: str, giorno: int = 0, _=Depends(require_auth)):
         page = page_or_404(tag)
@@ -168,7 +207,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
                 '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th><th>Testo</th>'
-                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Azioni</th></tr>']
+                '<th>Media</th><th>Anteprima</th><th>Approvato</th><th>Esito</th><th>Azioni</th></tr>']
+        listing = media_listing(page)
         for row in rows:
             if row.day != day or not row.kind:
                 continue
@@ -184,6 +224,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
                 f"<td>{h(row.text[:160])}{'…' if len(row.text) > 160 else ''}</td>"
                 f"<td>{h(row.media or '(auto)')}</td>"
+                f"{preview_cell(tag, row, occ, listing)}"
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
                 f"<td>"
@@ -370,6 +411,19 @@ table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
 .today{{outline:2px solid #1565c0;}}</style></head><body>{body}</body></html>"""
 
 
+class _NameSource:
+    """Adattatore: il resolver lavora su nomi di file, qui gli elenchi vengono da Drive."""
+
+    def __init__(self, listing):
+        self.listing = listing
+
+    def list(self, folder):
+        return {name: name for name in self.listing.get(folder, {})}
+
+    def local_path(self, folder, name):
+        return name
+
+
 def session_signature(password, expires):
     key = hashlib.sha256(("pagine-agent-session:" + password).encode()).digest()
     return hmac.new(key, expires.encode(), hashlib.sha256).hexdigest()
@@ -440,7 +494,7 @@ def error_page(message, tag, giorno):
 def from_environment():
     """Costruisce l'app leggendo config/pages.json e le variabili d'ambiente."""
     import json
-    from webapp.stores import DriveRegistry, GitHubState, drive_service
+    from webapp.stores import DriveMedia, DriveRegistry, GitHubState, drive_service
 
     with open("config/pages.json", encoding="utf-8") as handle:
         config = json.load(handle)
@@ -450,8 +504,12 @@ def from_environment():
     def registry_for(page):
         return DriveRegistry(service, page["drive_folder_id"], page["registry_file"])
 
+    def media_for(page):
+        return DriveMedia(service, page["drive_folder_id"])
+
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
-                      auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"))
+                      auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
+                      media_for=media_for)
 
 
 app = None

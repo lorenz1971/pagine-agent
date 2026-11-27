@@ -246,3 +246,51 @@ def test_calendar_marks_approved_day_yellow(client):
     client.state.data = {}
     response = client.get("/calendario?tag=SdS", headers=client.creds)
     assert 'class="cal-appr' in response.text
+
+
+class FakeMedia:
+    def __init__(self, listing, content=b"BYTES"):
+        self.listing = listing
+        self.content = content
+
+    def list(self, folder):
+        return self.listing.get(folder, {})
+
+    def download(self, file_id):
+        return self.content
+
+
+def _media_client(listing):
+    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+    state = FakeState()
+    pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x"}]
+    app = create_app(pages, lambda page: registry, state, timezone="Europe/Rome",
+                     auth_user="lorenzo", auth_password="segreta", media_for=lambda page: FakeMedia(listing))
+    tc = TestClient(app)
+    tc.creds = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
+    return tc
+
+
+def test_day_view_shows_image_preview():
+    tc = _media_client({"Images": {"330.jpg": ("id-img", "image/jpeg")}, "Video": {}})
+    response = tc.get("/p/SdS?giorno=330", headers=tc.creds)
+    assert 'src="/p/SdS/file/id-img"' in response.text
+
+
+def test_day_view_shows_missing_media():
+    tc = _media_client({"Images": {}, "Video": {}})
+    response = tc.get("/p/SdS?giorno=330", headers=tc.creds)
+    assert "manca" in response.text
+
+
+def test_media_file_served_only_when_listed():
+    tc = _media_client({"Images": {"330.jpg": ("id-img", "image/jpeg")}, "Video": {}})
+    ok = tc.get("/p/SdS/file/id-img", headers=tc.creds)
+    assert ok.status_code == 200 and ok.content == b"BYTES" and ok.headers["content-type"] == "image/jpeg"
+    assert tc.get("/p/SdS/file/altro-id", headers=tc.creds).status_code == 404
+
+
+def test_media_file_requires_login():
+    tc = _media_client({"Images": {"330.jpg": ("id-img", "image/jpeg")}, "Video": {}})
+    response = tc.get("/p/SdS/file/id-img", follow_redirects=False)
+    assert response.status_code == 303

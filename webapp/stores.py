@@ -102,6 +102,46 @@ class GitHubState:
         self._request("PUT", f"state/{tag}.json", payload)
 
 
+class DriveMedia:
+    """Cartelle Images/Video della pagina su Drive: elenco dei file e download."""
+
+    def __init__(self, service, folder_id):
+        self.service = service
+        self.folder_id = folder_id
+        self._subfolders = {}
+
+    def _subfolder_id(self, name):
+        if name not in self._subfolders:
+            resp = self.service.files().list(
+                q=(f"'{self.folder_id}' in parents and name = '{name}' and trashed = false "
+                   "and mimeType = 'application/vnd.google-apps.folder'"),
+                fields="files(id)").execute()
+            files = resp.get("files", [])
+            self._subfolders[name] = files[0]["id"] if files else None
+        return self._subfolders[name]
+
+    def list(self, folder):
+        """{nome: (id, mimeType)} dei file della sottocartella. Vuoto se la cartella manca."""
+        sub = self._subfolder_id(folder)
+        if not sub:
+            return {}
+        resp = self.service.files().list(
+            q=f"'{sub}' in parents and trashed = false",
+            fields="files(id, name, mimeType)", pageSize=1000).execute()
+        return {f["name"]: (f["id"], f["mimeType"]) for f in resp.get("files", [])}
+
+    def download(self, file_id):
+        """Contenuto del file in memoria. Adatto alle immagini e ai video di dimensione normale."""
+        from googleapiclient.http import MediaIoBaseDownload
+        request = self.service.files().get_media(fileId=file_id)
+        buf = io.BytesIO()
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return buf.getvalue()
+
+
 def drive_service(service_account_json):
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
