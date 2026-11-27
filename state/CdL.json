@@ -1,7 +1,1 @@
-{
-  "331:Post:0": {
-    "error": "Facebook API 400: {\"error\":{\"message\":\"Invalid OAuth access token - Cannot parse access token\",\"type\":\"OAuthException\",\"code\":190,\"fbtrace_id\":\"ANm-_GhfNY1lAGxQyGCFMrD\"}}",
-    "last_attempt": "2026-11-27T18:08:25+00:00",
-    "status": "failed"
-  }
-}
+{}
