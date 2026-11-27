@@ -252,6 +252,7 @@ class FakeMedia:
     def __init__(self, listing, content=b"BYTES"):
         self.listing = listing
         self.content = content
+        self.uploads = []
 
     def list(self, folder):
         return self.listing.get(folder, {})
@@ -259,15 +260,21 @@ class FakeMedia:
     def download(self, file_id):
         return self.content
 
+    def upload(self, folder, name, data, mime):
+        self.uploads.append((folder, name, data, mime))
 
-def _media_client(listing):
-    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+
+def _media_client(listing, rows=None, media=None):
+    media = media or FakeMedia(listing)
+    registry = FakeRegistry(_csv(rows or [_row("Post", "19:00", testo="Testo A", approvato="sì")]))
     state = FakeState()
     pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x"}]
     app = create_app(pages, lambda page: registry, state, timezone="Europe/Rome",
-                     auth_user="lorenzo", auth_password="segreta", media_for=lambda page: FakeMedia(listing))
+                     auth_user="lorenzo", auth_password="segreta",
+                     media_for=lambda page: media)
     tc = TestClient(app)
     tc.creds = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
+    tc.media = media
     return tc
 
 
@@ -294,3 +301,51 @@ def test_media_file_requires_login():
     tc = _media_client({"Images": {"330.jpg": ("id-img", "image/jpeg")}, "Video": {}})
     response = tc.get("/p/SdS/file/id-img", follow_redirects=False)
     assert response.status_code == 303
+
+
+def test_upload_image_is_named_by_day_and_stored_in_images():
+    tc = _media_client({"Images": {}, "Video": {}})
+    response = tc.post("/p/SdS/riga/1/media", data={"giorno": "330"},
+                       files={"file": ("foto.JPG", b"IMG", "image/jpeg")},
+                       headers=tc.creds, follow_redirects=False)
+    assert response.status_code == 303
+    assert tc.media.uploads == [("Images", "330.jpg", b"IMG", "image/jpeg")]
+
+
+def test_upload_second_row_gets_letter_suffix():
+    rows = [_row("Post", "19:00", testo="A"), _row("Post", "20:00", testo="B")]
+    tc = _media_client({"Images": {}, "Video": {}}, rows=rows)
+    tc.post("/p/SdS/riga/2/media", data={"giorno": "330"},
+            files={"file": ("x.png", b"P", "image/png")}, headers=tc.creds, follow_redirects=False)
+    assert tc.media.uploads[0][1] == "330b.png"
+
+
+def test_upload_refused_when_file_exists():
+    tc = _media_client({"Images": {"330.png": ("id", "image/png")}, "Video": {}})
+    response = tc.post("/p/SdS/riga/1/media", data={"giorno": "330"},
+                       files={"file": ("x.jpg", b"P", "image/jpeg")}, headers=tc.creds,
+                       follow_redirects=False)
+    assert response.status_code == 409 and tc.media.uploads == []
+
+
+def test_upload_rejects_wrong_format_and_video_rows():
+    tc = _media_client({"Images": {}, "Video": {}})
+    bad = tc.post("/p/SdS/riga/1/media", data={"giorno": "330"},
+                  files={"file": ("x.gif", b"G", "image/gif")}, headers=tc.creds,
+                  follow_redirects=False)
+    assert bad.status_code == 400
+    video_rows = [_row("Video", "19:00", testo="V")]
+    tc2 = _media_client({"Images": {}, "Video": {}}, rows=video_rows)
+    resp = tc2.post("/p/SdS/riga/1/media", data={"giorno": "330"},
+                    files={"file": ("x.mp4", b"V", "video/mp4")}, headers=tc2.creds,
+                    follow_redirects=False)
+    assert resp.status_code == 400 and tc2.media.uploads == []
+
+
+def test_upload_text_for_testo_row():
+    rows = [_row("Testo", "19:00", testo="T")]
+    tc = _media_client({"Images": {}, "Video": {}}, rows=rows)
+    tc.post("/p/SdS/riga/1/media", data={"giorno": "330"},
+            files={"file": ("nota.md", b"# T", "text/markdown")}, headers=tc.creds,
+            follow_redirects=False)
+    assert tc.media.uploads == [("Text", "330.md", b"# T", "text/markdown")]

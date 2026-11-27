@@ -142,6 +142,20 @@ class DriveMedia:
         return buf.getvalue()
 
 
+    def upload(self, folder, name, data, mime):
+        """Crea il file nella sottocartella (la crea se manca)."""
+        from googleapiclient.http import MediaIoBaseUpload
+        sub = self._subfolder_id(folder)
+        if not sub:
+            meta = {"name": folder, "mimeType": "application/vnd.google-apps.folder",
+                    "parents": [self.folder_id]}
+            sub = self.service.files().create(body=meta, fields="id").execute()["id"]
+            self._subfolders[folder] = sub
+        media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
+        self.service.files().create(body={"name": name, "parents": [sub]},
+                                    media_body=media, fields="id").execute()
+
+
 def drive_service(service_account_json):
     from google.oauth2 import service_account
     from googleapiclient.discovery import build

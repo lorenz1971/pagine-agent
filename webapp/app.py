@@ -19,11 +19,11 @@ from datetime import date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from pagine_agent.media import MediaError, MediaResolver
+from pagine_agent.media import MediaError, MediaResolver, stem_suffix
 from pagine_agent.registry import Row, occurrences, read_csv, write_csv
 from webapp.stores import ConflictError
 
@@ -31,6 +31,9 @@ APPROVED = "sì"
 STATE_ACTIONS = {"riprova", "salta", "pubblicato"}
 TIPI = ("Post", "Video", "Testo")
 SESSION_COOKIE = "pa_session"
+MAX_UPLOAD = 15 * 1024 * 1024
+UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}),
+                  "Testo": ("Text", {".txt": "text/plain", ".md": "text/markdown"})}
 
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
@@ -263,6 +266,14 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             info, reason = media_info(tag, target, occ, listing)
             viewer = (f'<h3>Riga {target.index} · {h(target.kind)} · {h(target.media or "(auto)")}</h3>'
                       + viewer_html(info, reason))
+            if target.kind in UPLOAD_FOLDERS:
+                accept = ",".join(UPLOAD_FOLDERS[target.kind][1])
+                viewer += (f'<form method="post" action="/p/{h(tag)}/riga/{target.index}/media" '
+                           f'enctype="multipart/form-data" style="margin-top:16px">'
+                           f'<input type="hidden" name="giorno" value="{day}">'
+                           f'<input type="file" name="file" accept="{accept}" required> '
+                           f'<button>Carica e collega</button><br><small class="mut">'
+                           f'max 15 MB · il nome del file viene scelto dal sistema</small></form>')
         body.append('<div class="split"><div>' + new_row_form(tag, day) + '</div>'
                     f'<div class="viewer" id="anteprima">{viewer}</div></div>')
         return page_html(tag, "".join(body))
@@ -372,6 +383,35 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         except ConflictError as exc:
             return error_page(str(exc), tag, giorno)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
+
+    @app.post("/p/{tag}/riga/{index}/media")
+    def upload_media(tag: str, index: int, giorno: int = Form(...),
+                     file: UploadFile = File(...), _=Depends(require_auth)):
+        page = page_or_404(tag)
+        if media_for is None:
+            raise HTTPException(status_code=503, detail="Cartelle media non configurate")
+        header, rows, _md5 = load_registry(page)
+        row = find_row(rows, index)
+        if row.kind not in UPLOAD_FOLDERS:
+            return error_page("Per i video carica il file direttamente su Drive, nella cartella Video.",
+                              tag, giorno, status_code=400)
+        folder, allowed = UPLOAD_FOLDERS[row.kind]
+        ext = os.path.splitext(file.filename or "")[1].lower()
+        if ext not in allowed:
+            return error_page(f"Formato non valido. Per questa riga: {', '.join(allowed)}.",
+                              tag, giorno, status_code=400)
+        data = file.file.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            return error_page("File troppo grande (massimo 15 MB).", tag, giorno, status_code=413)
+        stem = f"{row.day:03d}{stem_suffix(occurrences(rows)[row.index])}"
+        media = media_for(page)
+        for name in media.list(folder):
+            base = os.path.splitext(name)[0]
+            if base == stem or base.endswith("_" + stem):
+                return error_page(f"Esiste già «{name}» in {folder}: non sovrascrivo. "
+                                  "Eliminalo su Drive se vuoi sostituirlo.", tag, giorno)
+        media.upload(folder, f"{stem}{ext}", data, allowed[ext])
+        return RedirectResponse(f"/p/{tag}?giorno={giorno}&mostra={index}#anteprima", status_code=303)
 
     @app.post("/p/{tag}/stato")
     def change_state(tag: str, key: str = Form(...), azione: str = Form(...),
@@ -505,10 +545,10 @@ def new_row_form(tag, day):
             f'</label></p><button>Aggiungi</button></form>')
 
 
-def error_page(message, tag, giorno):
+def error_page(message, tag, giorno, status_code=409):
     body = (f"<h1>Errore</h1><p>{h(message)}</p>"
             f'<p><a href="/p/{h(tag)}?giorno={giorno}">Torna alla pagina</a></p>')
-    return HTMLResponse(page_markup("Errore", body), status_code=409)
+    return HTMLResponse(page_markup("Errore", body), status_code=status_code)
 
 
 def from_environment():
