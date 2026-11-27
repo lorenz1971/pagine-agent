@@ -9,13 +9,17 @@ Configurazione (variabili d'ambiente):
   GITHUB_TOKEN                    token fine-grained, solo contenuti del repository pagine-agent
   GITHUB_REPO                     es. lorenz1971/pagine-agent
 """
+import hashlib
+import hmac
 import html
 import os
 import secrets
+import time
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Form, HTTPException, status
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
@@ -25,6 +29,7 @@ from webapp.stores import ConflictError
 APPROVED = "sì"
 STATE_ACTIONS = {"riprova", "salta", "pubblicato"}
 TIPI = ("Post", "Video", "Testo")
+SESSION_COOKIE = "pa_session"
 
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
@@ -32,16 +37,59 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
-    security = HTTPBasic()
+    security = HTTPBasic(auto_error=False)
     tz = ZoneInfo(timezone)
     by_tag = {p["tag"]: p for p in pages}
 
-    def require_auth(credentials: HTTPBasicCredentials = Depends(security)):
-        ok_user = secrets.compare_digest(credentials.username.encode(), (auth_user or "").encode())
-        ok_pass = secrets.compare_digest(credentials.password.encode(), (auth_password or "").encode())
-        if not (auth_user and auth_password and ok_user and ok_pass):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                                headers={"WWW-Authenticate": "Basic"})
+    def credentials_ok(username, password):
+        if not (auth_user and auth_password):
+            return False
+        ok_user = secrets.compare_digest(username.encode(), auth_user.encode())
+        ok_pass = secrets.compare_digest(password.encode(), auth_password.encode())
+        return ok_user and ok_pass
+
+    def cookie_ok(request):
+        raw = request.cookies.get(SESSION_COOKIE, "")
+        if not auth_password or "." not in raw:
+            return False
+        expires, signature = raw.rsplit(".", 1)
+        if not expires.isdigit() or int(expires) < int(time.time()):
+            return False
+        expected = session_signature(auth_password, expires)
+        return secrets.compare_digest(signature, expected)
+
+    def require_auth(request: Request, credentials: HTTPBasicCredentials | None = Depends(security)):
+        if credentials and credentials_ok(credentials.username, credentials.password):
+            return
+        if cookie_ok(request):
+            return
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        raise HTTPException(status_code=303, headers={"Location": f"/login?next={quote(target)}"})
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_form(next: str = "/", error: str = ""):
+        return page_html("Accesso", login_markup(next, error))
+
+    @app.post("/login")
+    def login_submit(username: str = Form(...), password: str = Form(...),
+                     remember: str = Form(""), next_url: str = Form("/", alias="next")):
+        if not credentials_ok(username, password):
+            return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati.")),
+                                status_code=401)
+        days = 30 if remember else None
+        lifetime = 30 * 24 * 3600 if remember else 12 * 3600
+        expires = str(int(time.time()) + lifetime)
+        response = RedirectResponse(safe_next(next_url), status_code=303)
+        response.set_cookie(SESSION_COOKIE, f"{expires}.{session_signature(auth_password, expires)}",
+                            httponly=True, secure=True, samesite="lax",
+                            max_age=(days * 24 * 3600) if days else None)
+        return response
+
+    @app.post("/logout")
+    def logout():
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+        return response
 
     def page_or_404(tag):
         if tag not in by_tag:
@@ -57,7 +105,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             f'<li><a href="/p/{h(p["tag"])}">{h(p["tag"])}</a> &middot; giorno {today()} '
             f'&middot; <a href="/calendario?tag={h(p["tag"])}">calendario</a></li>'
             for p in pages)
-        return page_html("Pagine", f"<h1>Pagine</h1><ul>{items}</ul>")
+        logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
+        return page_html("Pagine", f"<h1>Pagine</h1><ul>{items}</ul>{logout}")
 
     @app.get("/calendario", response_class=HTMLResponse)
     def calendar_view(tag: str = "", _=Depends(require_auth)):
@@ -319,6 +368,31 @@ table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
 .cal-ok{{background:#c8e6c9;}} .cal-fail{{background:#ffcdd2;}}
 .cal-appr{{background:#fff9c4;}} .cal-plan,.cal-empty{{background:#fff;}}
 .today{{outline:2px solid #1565c0;}}</style></head><body>{body}</body></html>"""
+
+
+def session_signature(password, expires):
+    key = hashlib.sha256(("pagine-agent-session:" + password).encode()).digest()
+    return hmac.new(key, expires.encode(), hashlib.sha256).hexdigest()
+
+
+def safe_next(target):
+    """Accetta solo percorsi interni, per evitare redirect verso altri siti."""
+    if not target.startswith("/") or target.startswith("//"):
+        return "/"
+    return target
+
+
+def login_markup(next_url, error=""):
+    msg = f'<p style="color:#b00020">{h(error)}</p>' if error else ""
+    return (f'<h1>Accesso</h1>{msg}'
+            f'<form method="post" action="/login">'
+            f'<input type="hidden" name="next" value="{h(next_url)}">'
+            f'<p><label>Utente<br><input name="username" autocomplete="username" required></label></p>'
+            f'<p><label>Password<br><input name="password" type="password" '
+            f'autocomplete="current-password" required></label></p>'
+            f'<p><label><input type="checkbox" name="remember" value="1" checked> '
+            f'Ricordami su questo dispositivo (30 giorni)</label></p>'
+            f'<button>Entra</button></form>')
 
 
 def page_html(title, body):

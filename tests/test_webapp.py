@@ -74,9 +74,52 @@ def client():
 
 
 def test_requires_auth(client):
-    assert client.get("/p/SdS?giorno=330").status_code == 401
+    response = client.get("/p/SdS?giorno=330", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/login?next=")
     bad = {"Authorization": "Basic " + base64.b64encode(b"x:y").decode()}
-    assert client.get("/p/SdS?giorno=330", headers=bad).status_code == 401
+    assert client.get("/p/SdS?giorno=330", headers=bad, follow_redirects=False).status_code == 303
+    assert "www-authenticate" not in client.get("/", follow_redirects=False).headers
+
+
+def _login(client, remember="1", password="segreta"):
+    return client.post("/login", data={"username": "lorenzo", "password": password,
+                                       "remember": remember, "next": "/p/SdS?giorno=330"},
+                       follow_redirects=False)
+
+
+def test_login_sets_secure_cookie_and_grants_access(client):
+    response = _login(client)
+    assert response.status_code == 303 and response.headers["location"] == "/p/SdS?giorno=330"
+    cookie = response.headers["set-cookie"]
+    assert "pa_session=" in cookie and "HttpOnly" in cookie and "Secure" in cookie
+    assert "Max-Age=" in cookie
+    value = cookie.split("pa_session=")[1].split(";")[0]
+    response = client.get("/p/SdS?giorno=330", headers={"Cookie": f"pa_session={value}"},
+                          follow_redirects=False)
+    assert response.status_code == 200
+
+
+def test_login_without_remember_has_no_max_age(client):
+    cookie = _login(client, remember="").headers["set-cookie"]
+    assert "Max-Age" not in cookie
+
+
+def test_login_wrong_password_is_rejected(client):
+    response = _login(client, password="sbagliata")
+    assert response.status_code == 401 and "errati" in response.text
+    assert "set-cookie" not in response.headers
+
+
+def test_forged_cookie_is_rejected(client):
+    response = client.get("/p/SdS?giorno=330", headers={"Cookie": "pa_session=9999999999.deadbeef"},
+                          follow_redirects=False)
+    assert response.status_code == 303
+
+
+def test_next_url_must_be_internal(client):
+    response = client.post("/login", data={"username": "lorenzo", "password": "segreta",
+                                           "next": "https://evil.example"}, follow_redirects=False)
+    assert response.headers["location"] == "/"
 
 
 def test_day_view_lists_rows(client):
