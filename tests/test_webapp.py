@@ -349,3 +349,15 @@ def test_upload_text_for_testo_row():
             files={"file": ("nota.md", b"# T", "text/markdown")}, headers=tc.creds,
             follow_redirects=False)
     assert tc.media.uploads == [("Text", "330.md", b"# T", "text/markdown")]
+
+
+def test_day_view_links_published_post(client):
+    client.state.data = {f"{DAY}:Testo:0": {"status": "published", "post_id": "123_456"}}
+    response = client.get(f"/p/SdS?giorno={DAY - 0}", headers=client.creds)
+    assert 'href="https://www.facebook.com/123_456"' in response.text
+
+
+def test_day_view_without_post_shows_dash(client):
+    client.state.data = {}
+    response = client.get(f"/p/SdS?giorno={DAY - 0}", headers=client.creds)
+    assert "apri post" not in response.text

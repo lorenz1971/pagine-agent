@@ -214,7 +214,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
                 '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th><th>Testo</th>'
-                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Azioni</th></tr>']
+                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th><th>Azioni</th></tr>']
         listing = media_listing(page)
         day_rows = [r for r in rows if r.day == day and r.kind]
         for row in rows:
@@ -234,7 +234,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f"<td>{h(row.media or '(auto)')}</td>"
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
-                f"<td>"
+                f"<td>{post_link(entry)}</td>"
+                f'<td class="azioni">'
                 f'<form method="post" action="/p/{h(tag)}/approva">'
                 f'<input type="hidden" name="index" value="{row.index}">'
                 f'<input type="hidden" name="giorno" value="{day}">'
@@ -467,8 +468,21 @@ table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
 .cal-appr{{background:#fff9c4;}} .cal-plan,.cal-empty{{background:#fff;}}
 .today{{outline:2px solid #1565c0;}}
 .split{{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}}
+td.azioni{{min-width:190px;}}
+td.azioni form{{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}}
+td.azioni button{{text-align:left;width:100%;}}
+td.azioni input[type=text],td.azioni input:not([type]){{width:100%;box-sizing:border-box;}}
 .split>div{{flex:1;min-width:0;}}
 .viewer{{padding:12px;border:1px solid #ccc;min-height:360px;background:#fafafa;text-align:center;}}</style></head><body>{body}</body></html>"""
+
+
+def post_link(entry):
+    """Link al post pubblicato su Facebook, dall'ID salvato nello stato."""
+    post_id = (entry.get("post_id") or "").strip()
+    if not post_id:
+        return "—"
+    return (f'<a href="https://www.facebook.com/{quote(post_id)}" target="_blank" '
+            f'rel="noopener">apri post</a>')
 
 
 class _NameSource:
