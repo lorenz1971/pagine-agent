@@ -12,18 +12,19 @@ Configurazione (variabili d'ambiente):
 import html
 import os
 import secrets
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from pagine_agent.registry import occurrences, read_csv, write_csv
+from pagine_agent.registry import Row, occurrences, read_csv, write_csv
 from webapp.stores import ConflictError
 
 APPROVED = "sì"
 STATE_ACTIONS = {"riprova", "salta", "pubblicato"}
+TIPI = ("Post", "Video", "Testo")
 
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
@@ -53,9 +54,59 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     @app.get("/", response_class=HTMLResponse)
     def home(_=Depends(require_auth)):
         items = "".join(
-            f'<li><a href="/p/{h(p["tag"])}">{h(p["tag"])}</a> &middot; giorno {today()}</li>'
+            f'<li><a href="/p/{h(p["tag"])}">{h(p["tag"])}</a> &middot; giorno {today()} '
+            f'&middot; <a href="/calendario?tag={h(p["tag"])}">calendario</a></li>'
             for p in pages)
         return page_html("Pagine", f"<h1>Pagine</h1><ul>{items}</ul>")
+
+    @app.get("/calendario", response_class=HTMLResponse)
+    def calendar_view(tag: str = "", _=Depends(require_auth)):
+        page = page_or_404(tag) if tag else pages[0]
+        tag = page["tag"]
+        header, rows, _md5 = load_registry(page)
+        state, _sha = state_store.load(tag)
+        occ = occurrences(rows)
+        per_day = {}
+        for row in rows:
+            if not row.kind:
+                continue
+            try:
+                day = row.day
+            except ValueError:
+                continue
+            entry = state.get(f"{row.day}:{row.kind}:{occ[row.index]}", {})
+            status_value = entry.get("status") or row.status
+            per_day.setdefault(day, []).append((status_value, row.approved))
+        year = calendar_year
+        first = date(year, 1, 1)
+        days_in_year = (date(year + 1, 1, 1) - first).days
+        today_real = datetime.now(tz).date()
+        nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
+        legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
+                  'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
+        body = [f'<p>{nav}</p>', f'<h2>{h(tag)} · {year}</h2>', legend]
+        for month in range(1, 13):
+            body.append(f"<h3>{MESI[month - 1]} {year}</h3>")
+            body.append('<table class="cal"><tr>' +
+                        "".join(f"<th>{g}</th>" for g in GIORNI) + "</tr><tr>")
+            month_first = date(year, month, 1)
+            body.append("<td></td>" * month_first.weekday())
+            for offset in range(days_in_year):
+                real = first + timedelta(days=offset)
+                if real.month != month:
+                    continue
+                if real.weekday() == 0 and real.day != 1:
+                    body.append("</tr><tr>")
+                day = offset + 1
+                items = per_day.get(day, [])
+                cls = _calendar_class(items)
+                if real == today_real:
+                    cls += " today"
+                count = len(items) or ""
+                body.append(f'<td class="{cls}"><a href="/p/{h(tag)}?giorno={day}">'
+                            f'{real.day}<br><small>{count}</small></a></td>')
+            body.append("</tr></table>")
+        return page_html(f"Calendario {tag}", "".join(body))
 
     @app.get("/p/{tag}", response_class=HTMLResponse)
     def day_view(tag: str, giorno: int = 0, _=Depends(require_auth)):
@@ -100,8 +151,13 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<button name="azione" value="salta">salta</button>'
                 f'<button name="azione" value="pubblicato">segna pubblicato</button>'
                 f'<input name="post_id" placeholder="post_id" size="12"></form>'
+                f'<form method="post" action="/p/{h(tag)}/riga/{row.index}/elimina" '
+                f'onsubmit="return confirm(\'Eliminare questa riga?\')">'
+                f'<input type="hidden" name="giorno" value="{day}">'
+                f'<button>elimina</button></form>'
                 f"</td></tr>")
         body.append("</table>")
+        body.append(new_row_form(tag, day))
         return page_html(tag, "".join(body))
 
     @app.post("/p/{tag}/approva")
@@ -163,6 +219,53 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             return error_page(str(exc), tag, giorno)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
 
+    @app.post("/p/{tag}/aggiungi")
+    def add_row(tag: str, giorno: int = Form(...), TIPO: str = Form(...), ORA: str = Form(...),
+                ARGOMENTO: str = Form(""), TESTO: str = Form(""), HASHTAGS: str = Form(""),
+                LINK: str = Form("", alias="LINK NEL PRIMO COMMENTO"), _=Depends(require_auth)):
+        page = page_or_404(tag)
+        if TIPO not in TIPI:
+            raise HTTPException(status_code=400, detail="TIPO deve essere Post, Video o Testo")
+        try:
+            datetime.strptime(ORA, "%H:%M")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="ORA deve essere HH:MM")
+        try:
+            header, rows, md5 = load_registry(page)
+            data = {name: "" for name in header}
+            data.update({"GIORNO": str(giorno), "TIPO": TIPO, "ORA": ORA, "ARGOMENTO": ARGOMENTO,
+                         "TESTO": TESTO, "HASHTAGS": HASHTAGS, "LINK NEL PRIMO COMMENTO": LINK,
+                         "PIATTAFORME": "facebook"})
+            # in coda: le occorrenze delle righe esistenti non cambiano
+            rows.append(Row(index=len(rows) + 1, data=data))
+            registry_for(page).save(write_csv(header, rows), md5)
+        except ConflictError as exc:
+            return error_page(str(exc), tag, giorno)
+        return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
+
+    @app.post("/p/{tag}/riga/{index}/elimina")
+    def delete_row(tag: str, index: int, giorno: int = Form(...), _=Depends(require_auth)):
+        page = page_or_404(tag)
+        try:
+            header, rows, md5 = load_registry(page)
+            row = find_row(rows, index)
+            # le chiavi di stato usano l'occorrenza: non si elimina se la riga o una successiva
+            # dello stesso giorno e tipo ha già uno stato, altrimenti lo stato scivola su un'altra riga
+            mine = occurrences(rows)[row.index]
+            prefix = f"{row.day}:{row.kind}:"
+            state, _sha = state_store.load(tag)
+            for key in state:
+                suffix = key[len(prefix):] if key.startswith(prefix) else ""
+                if suffix.isdigit() and int(suffix) >= mine:
+                    return error_page("Riga non eliminabile: ha già uno stato di pubblicazione "
+                                      "(o una riga successiva dello stesso giorno e tipo ce l'ha). "
+                                      "Usa 'salta' o modifica il testo.", tag, giorno)
+            rows = [r for r in rows if r.index != index]
+            registry_for(page).save(write_csv(header, rows), md5)
+        except ConflictError as exc:
+            return error_page(str(exc), tag, giorno)
+        return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
+
     @app.post("/p/{tag}/stato")
     def change_state(tag: str, key: str = Form(...), azione: str = Form(...),
                      giorno: int = Form(...), post_id: str = Form(""), _=Depends(require_auth)):
@@ -209,11 +312,49 @@ def page_markup(title, body):
 <style>body{{font-family:system-ui,sans-serif;margin:1rem;}}
 table{{border-collapse:collapse;width:100%;font-size:14px;}}
 td,th{{border:1px solid #ccc;padding:4px;vertical-align:top;}}
-button{{margin:2px;}}</style></head><body>{body}</body></html>"""
+button{{margin:2px;}}
+table.cal{{table-layout:fixed;}}
+table.cal td{{height:60px;text-align:center;border:1px solid #ccc;}}
+table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
+.cal-ok{{background:#c8e6c9;}} .cal-fail{{background:#ffcdd2;}}
+.cal-appr{{background:#fff9c4;}} .cal-plan,.cal-empty{{background:#fff;}}
+.today{{outline:2px solid #1565c0;}}</style></head><body>{body}</body></html>"""
 
 
 def page_html(title, body):
     return HTMLResponse(page_markup(title, body))
+
+
+MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
+        "agosto", "settembre", "ottobre", "novembre", "dicembre"]
+GIORNI = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
+
+
+def _calendar_class(items):
+    """items: [(stato, approvato)] dei post del giorno."""
+    if not items:
+        return "cal-empty"
+    statuses = [s for s, _ in items]
+    if "failed" in statuses:
+        return "cal-fail"
+    if all(s == "published" for s in statuses):
+        return "cal-ok"
+    if any(approved for _, approved in items):
+        return "cal-appr"
+    return "cal-plan"
+
+
+def new_row_form(tag, day):
+    options = "".join(f'<option value="{t}">{t}</option>' for t in TIPI)
+    return (f'<h2>Aggiungi riga</h2><form method="post" action="/p/{h(tag)}/aggiungi">'
+            f'<input type="hidden" name="giorno" value="{day}">'
+            f'<p><label>TIPO <select name="TIPO">{options}</select></label> '
+            f'<label>ORA <input name="ORA" value="10:00" size="6"></label></p>'
+            f'<p><label>Argomento<br><input name="ARGOMENTO" size="70"></label></p>'
+            f'<p><label>Testo<br><textarea name="TESTO" rows="6" cols="70"></textarea></label></p>'
+            f'<p><label>Hashtag<br><input name="HASHTAGS" size="70"></label></p>'
+            f'<p><label>Link nel primo commento<br><input name="LINK NEL PRIMO COMMENTO" size="70">'
+            f'</label></p><button>Aggiungi</button></form>')
 
 
 def error_page(message, tag, giorno):

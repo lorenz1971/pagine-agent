@@ -139,3 +139,67 @@ def test_roundtrip_keeps_multiline_text():
     text = write_csv(header, [Row(index=1, data=data)])
     again = read_csv(text)[1]
     assert again[0].text == 'Riga 1\nRiga "2"; fine'
+
+
+def test_add_row_appends_at_end_and_keeps_existing_states(client):
+    client.state.data = {f"{DAY}:Testo:0": {"status": "published", "post_id": "1"}}
+    response = client.post("/p/SdS/aggiungi", data={
+        "giorno": "330", "TIPO": "Post", "ORA": "21:00", "ARGOMENTO": "Nuova",
+        "TESTO": "Testo nuovo", "HASHTAGS": "#x", "LINK NEL PRIMO COMMENTO": ""},
+        headers=client.creds, follow_redirects=False)
+    assert response.status_code == 303
+    rows = read_csv(client.registry.text)[1]
+    assert len(rows) == 3 and rows[2].text == "Testo nuovo" and rows[2].kind == "Post"
+    assert client.state.data[f"{DAY}:Testo:0"]["post_id"] == "1"
+
+
+def test_add_row_rejects_bad_time(client):
+    response = client.post("/p/SdS/aggiungi", data={
+        "giorno": "330", "TIPO": "Post", "ORA": "25:99", "TESTO": "x"},
+        headers=client.creds, follow_redirects=False)
+    assert response.status_code == 400
+    assert len(read_csv(client.registry.text)[1]) == 2
+
+
+def test_delete_unpublished_row(client):
+    response = client.post("/p/SdS/riga/2/elimina", data={"giorno": "330"},
+                           headers=client.creds, follow_redirects=False)
+    assert response.status_code == 303
+    rows = read_csv(client.registry.text)[1]
+    assert [r.text for r in rows] == ["Testo A"]
+
+
+def test_delete_blocked_when_row_has_state(client):
+    client.state.data = {f"{DAY}:Testo:0": {"status": "published", "post_id": "1"}}
+    response = client.post("/p/SdS/riga/2/elimina", data={"giorno": "330"},
+                           headers=client.creds, follow_redirects=False)
+    assert response.status_code == 409
+    assert len(read_csv(client.registry.text)[1]) == 2
+
+
+def test_delete_blocked_when_later_row_of_same_kind_has_state(client):
+    # aggiunge una seconda riga Post dopo quella esistente, con stato sulla seconda
+    registry = FakeRegistry(_csv([
+        _row("Post", "19:00", testo="P1"),
+        _row("Post", "20:00", testo="P2"),
+    ]))
+    client.registry.text = registry.text
+    client.state.data = {f"{DAY}:Post:1": {"status": "published", "post_id": "9"}}
+    response = client.post("/p/SdS/riga/1/elimina", data={"giorno": "330"},
+                           headers=client.creds, follow_redirects=False)
+    assert response.status_code == 409
+    assert len(read_csv(client.registry.text)[1]) == 2
+
+
+def test_calendar_marks_failed_day(client):
+    client.state.data = {f"{DAY}:Post:0": {"status": "failed", "error": "x"}}
+    response = client.get("/calendario?tag=SdS", headers=client.creds)
+    assert response.status_code == 200
+    assert "Calendario SdS" in response.text
+    assert 'class="cal-fail' in response.text
+
+
+def test_calendar_marks_approved_day_yellow(client):
+    client.state.data = {}
+    response = client.get("/calendario?tag=SdS", headers=client.creds)
+    assert 'class="cal-appr' in response.text
