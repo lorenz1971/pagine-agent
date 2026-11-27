@@ -110,24 +110,28 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         except Exception:
             return {}
 
-    def preview_cell(tag, row, occ, listing):
+    def media_info(tag, row, occ, listing):
+        """((cartella, url), None) se il media esiste; (None, motivo) altrimenti."""
         folder = {"Post": "Images", "Video": "Video"}.get(row.kind)
         if not folder or not listing:
-            return "<td>—</td>"
+            return None, "Nessun media per questo tipo di riga."
         try:
             asset = MediaResolver(_NameSource(listing)).media(
                 row.day, row.kind, occ[row.index], media_name=row.media)
         except MediaError:
-            return '<td><span class="badge b-fail">file doppio</span></td>'
+            return None, "Ci sono più file con lo stesso nome del giorno."
         if asset is None:
-            return '<td><span class="mut">manca</span></td>'
+            return None, f"File mancante nella cartella {folder}."
         file_id, _mime = listing[folder][asset.path]
-        url = f"/p/{h(tag)}/file/{h(file_id)}"
+        return (folder, f"/p/{h(tag)}/file/{h(file_id)}"), None
+
+    def viewer_html(info, reason):
+        if info is None:
+            return f'<p class="mut">{h(reason)}</p>'
+        folder, url = info
         if folder == "Images":
-            return (f'<td><a href="{url}" target="_blank">'
-                    f'<img src="{url}" alt="" style="max-width:160px;max-height:120px"></a></td>')
-        return (f'<td><video src="{url}" controls preload="metadata" '
-                f'style="max-width:240px"></video></td>')
+            return f'<img src="{url}" alt="" style="max-width:100%;max-height:75vh">'
+        return f'<video src="{url}" controls preload="metadata" style="max-width:100%;max-height:75vh"></video>'
 
     @app.get("/", response_class=HTMLResponse)
     def home(_=Depends(require_auth)):
@@ -197,7 +201,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return Response(content=media_for(page).download(file_id), media_type=allowed[file_id])
 
     @app.get("/p/{tag}", response_class=HTMLResponse)
-    def day_view(tag: str, giorno: int = 0, _=Depends(require_auth)):
+    def day_view(tag: str, giorno: int = 0, mostra: int = 0, _=Depends(require_auth)):
         page = page_or_404(tag)
         day = giorno or today()
         header, rows, sha_md5 = load_registry(page)
@@ -207,8 +211,9 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
                 '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th><th>Testo</th>'
-                '<th>Media</th><th>Anteprima</th><th>Approvato</th><th>Esito</th><th>Azioni</th></tr>']
+                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Azioni</th></tr>']
         listing = media_listing(page)
+        day_rows = [r for r in rows if r.day == day and r.kind]
         for row in rows:
             if row.day != day or not row.kind:
                 continue
@@ -224,7 +229,6 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
                 f"<td>{h(row.text[:160])}{'…' if len(row.text) > 160 else ''}</td>"
                 f"<td>{h(row.media or '(auto)')}</td>"
-                f"{preview_cell(tag, row, occ, listing)}"
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
                 f"<td>"
@@ -233,7 +237,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<input type="hidden" name="giorno" value="{day}">'
                 f'<input type="hidden" name="valore" value="{toggle}">'
                 f'<button>{label}</button></form>'
-                f'<a href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a>'
+                f'<a href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a> · '
+                f'<a href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">anteprima</a>'
                 f'<form method="post" action="/p/{h(tag)}/stato">'
                 f'<input type="hidden" name="key" value="{h(key)}">'
                 f'<input type="hidden" name="giorno" value="{day}">'
@@ -247,7 +252,19 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<button>elimina</button></form>'
                 f"</td></tr>")
         body.append("</table>")
-        body.append(new_row_form(tag, day))
+        target = next((r for r in day_rows if r.index == mostra), None)
+        if target is None:
+            target = next((r for r in day_rows if media_info(tag, r, occ, listing)[0]), None)
+        if target is None and day_rows:
+            target = day_rows[0]
+        if target is None:
+            viewer = '<p class="mut">Nessuna riga per questo giorno.</p>'
+        else:
+            info, reason = media_info(tag, target, occ, listing)
+            viewer = (f'<h3>Riga {target.index} · {h(target.kind)} · {h(target.media or "(auto)")}</h3>'
+                      + viewer_html(info, reason))
+        body.append('<div class="split"><div>' + new_row_form(tag, day) + '</div>'
+                    f'<div class="viewer" id="anteprima">{viewer}</div></div>')
         return page_html(tag, "".join(body))
 
     @app.post("/p/{tag}/approva")
@@ -408,7 +425,10 @@ table.cal td{{height:60px;text-align:center;border:1px solid #ccc;}}
 table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
 .cal-ok{{background:#c8e6c9;}} .cal-fail{{background:#ffcdd2;}}
 .cal-appr{{background:#fff9c4;}} .cal-plan,.cal-empty{{background:#fff;}}
-.today{{outline:2px solid #1565c0;}}</style></head><body>{body}</body></html>"""
+.today{{outline:2px solid #1565c0;}}
+.split{{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}}
+.split>div{{flex:1;min-width:0;}}
+.viewer{{padding:12px;border:1px solid #ccc;min-height:360px;background:#fafafa;text-align:center;}}</style></head><body>{body}</body></html>"""
 
 
 class _NameSource:
