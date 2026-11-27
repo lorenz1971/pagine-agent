@@ -1,7 +1,1 @@
-{
-  "331:Post:0": {
-    "error": "Facebook API 403: {\"error\":{\"message\":\"(#200) Unpublished posts must be posted to a page as the page itself.\",\"type\":\"OAuthException\",\"code\":200,\"fbtrace_id\":\"A4Wdn1R4JFrMHNA5WFeaNDa\"}}",
-    "last_attempt": "2026-11-27T18:39:33+00:00",
-    "status": "failed"
-  }
-}
+{}
