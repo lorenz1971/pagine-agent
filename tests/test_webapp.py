@@ -461,3 +461,17 @@ def test_day_page_shows_full_text_below_row(client):
     assert response.status_code == 200
     assert 'class="testo-box"' in response.text
     assert "testo-row" in response.text
+
+
+def test_admin_actions_are_in_toolbar_above_table(client):
+    response = client.get("/p/SdS?giorno=330", headers=client.creds)
+    text = response.text
+    assert '<div class="toolbar">' in text
+    assert text.index('<div class="toolbar">') < text.index("<table>")
+    assert ">riprova<" in text and ">elimina<" in text
+    assert 'class="azioni"' not in text
+
+
+def test_guest_toolbar_has_no_write_buttons(guest_client):
+    response = guest_client.get("/p/SdS?giorno=330", headers=guest_client.guest, follow_redirects=False)
+    assert ">riprova<" not in response.text and ">elimina<" not in response.text

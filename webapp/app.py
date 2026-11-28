@@ -253,9 +253,16 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'value="{day}" required></label> '
                 f'<button type="submit">Vai</button></form>',
                 TESTO_CSS_TAG + '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th>'
-                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th><th>Azioni</th></tr>']
+                '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th></tr>']
+        table_at = len(body) - 1
         listing = media_listing(page)
         day_rows = [r for r in rows if r.day == day and r.kind]
+        target = next((r for r in day_rows if r.index == mostra), None)
+        if target is None:
+            target = next((r for r in day_rows if media_info(tag, r, occ, listing)[0]), None)
+        if target is None and day_rows:
+            target = day_rows[0]
+        toolbar_html = ""
         for row in rows:
             if row.day != day or not row.kind:
                 continue
@@ -290,22 +297,22 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                     f'<button>elimina</button></form>')
             else:
                 azioni = anteprima
+            if target is not None and row.index == target.index:
+                toolbar_html = azioni
+            selected = " class=\"sel\"" if target is not None and row.index == target.index else ""
             body.append(
-                f"<tr><td>{h(row.get('ORA'))}</td><td>{h(row.kind)}</td>"
+                f"<tr{selected}><td><a href=\"/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima\">"
+                f"{h(row.get('ORA'))}</a></td><td>{h(row.kind)}</td>"
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
                 f"<td>{h(row.media or '(auto)')}</td>"
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
-                f"<td>{post_link(entry)}</td>"
-                f'<td class="azioni">{azioni}</td></tr>'
-                f'<tr class="testo-row"><td colspan="8"><div class="testo-box">'
+                f"<td>{post_link(entry)}</td></tr>"
+                f'<tr class="testo-row"><td colspan="7"><div class="testo-box">'
                 f'<span class="lbl">Testo</span>{h(row.text)}</div></td></tr>')
         body.append("</table>")
-        target = next((r for r in day_rows if r.index == mostra), None)
-        if target is None:
-            target = next((r for r in day_rows if media_info(tag, r, occ, listing)[0]), None)
-        if target is None and day_rows:
-            target = day_rows[0]
+        if toolbar_html:
+            body.insert(table_at, f'<div class="toolbar">{toolbar_html}</div>')
         if target is None:
             viewer = '<p class="mut">Nessuna riga per questo giorno.</p>'
         else:
@@ -540,6 +547,11 @@ TESTO_CSS_TAG = ('<style>.testo-row td{border:none;padding:0 4px 14px;}'
                  '.testo-box{background:var(--panel,#f7f5ef);color:var(--ink,#222);border:1px solid var(--line,#ddd);border-radius:8px;'
                  'padding:10px 12px;font-size:15px;line-height:1.6;max-width:68ch;white-space:normal;}'
                  '.testo-box .lbl{display:block;font-size:12px;color:var(--muted,#666);margin-bottom:4px;}'
+                 '.toolbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:10px 0;'
+                 'padding:8px 10px;border:1px solid var(--line,#ddd);border-radius:8px;}'
+                 '.toolbar form{display:inline-flex;gap:4px;align-items:center;margin:0;}'
+                 '.toolbar input{width:110px;}'
+                 'tr.sel td{background:var(--line,#eee);}'
                  '@media (max-width:700px){.testo-box{max-width:none;}}</style>')
 
 BASE_CSS = '''body{font-family:system-ui,sans-serif;margin:1rem;}
