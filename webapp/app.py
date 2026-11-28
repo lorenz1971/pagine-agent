@@ -273,7 +273,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             approved = row.approved
             toggle = "no" if approved else APPROVED
             label = "Revoca" if approved else "Approva"
-            anteprima = (f'<a href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">'
+            cls_ap = "b-revoca" if approved else "b-ok"
+            anteprima = (f'<a class="b-info" href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">'
                          f'anteprima</a>')
             if can_write:
                 azioni = (
@@ -281,20 +282,20 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                     f'<input type="hidden" name="index" value="{row.index}">'
                     f'<input type="hidden" name="giorno" value="{day}">'
                     f'<input type="hidden" name="valore" value="{toggle}">'
-                    f'<button>{label}</button></form>'
-                    f'<a href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a> · '
+                    f'<button class="{cls_ap}">{label}</button></form>'
+                    f'<a class="b-edit" href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a> · '
                     + anteprima +
                     f'<form method="post" action="/p/{h(tag)}/stato">'
                     f'<input type="hidden" name="key" value="{h(key)}">'
                     f'<input type="hidden" name="giorno" value="{day}">'
-                    f'<button name="azione" value="riprova">riprova</button>'
-                    f'<button name="azione" value="salta">salta</button>'
-                    f'<button name="azione" value="pubblicato">segna pubblicato</button>'
+                    f'<button class="b-info" name="azione" value="riprova">riprova</button>'
+                    f'<button class="b-skip" name="azione" value="salta">salta</button>'
+                    f'<button class="b-pub" name="azione" value="pubblicato">segna pubblicato</button>'
                     f'<input name="post_id" placeholder="post_id" size="12"></form>'
                     f'<form method="post" action="/p/{h(tag)}/riga/{row.index}/elimina" '
                     f'onsubmit="return confirm(\'Eliminare questa riga?\')">'
                     f'<input type="hidden" name="giorno" value="{day}">'
-                    f'<button>elimina</button></form>')
+                    f'<button class="b-del">elimina</button></form>')
             else:
                 azioni = anteprima
             if target is not None and row.index == target.index:
@@ -550,7 +551,14 @@ TESTO_CSS_TAG = ('<style>.testo-row td{border:none;padding:0 4px 14px;}'
                  '.toolbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:10px 0;'
                  'padding:8px 10px;border:1px solid var(--line,#ddd);border-radius:8px;}'
                  '.toolbar form{display:inline-flex;gap:4px;align-items:center;margin:0;}'
-                 '.toolbar input{width:110px;}'
+                 '.toolbar input{width:130px;font-size:15px;padding:6px;}'
+                 '.toolbar button,.toolbar a{font-size:15px;font-weight:700;text-transform:uppercase;'
+                 'letter-spacing:.04em;color:#fff;border:none;border-radius:6px;padding:9px 14px;'
+                 'text-decoration:none;display:inline-block;cursor:pointer;font-family:system-ui,sans-serif;}'
+                 '.toolbar a{text-decoration:none;}'
+                 '.b-ok{background:#1f8a4c;}.b-revoca{background:#5b5b66;}.b-edit{background:#e07b1f;}'
+                 '.b-info{background:#2f6fd6;}.b-skip{background:#b8860b;}.b-pub{background:#117a72;}'
+                 '.b-del{background:#c62828;}'
                  'tr.sel td{background:var(--line,#eee);}'
                  '@media (max-width:700px){.testo-box{max-width:none;}}</style>')
 
