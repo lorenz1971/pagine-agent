@@ -489,49 +489,49 @@ def h(value):
 
 
 LANDWAR_CSS = '''
-:root{{--bg:#16120d;--panel:#211a12;--ink:#e6d8b8;--muted:#9c8d6c;--line:#4a3b26;--gold:#c9a24a;--crimson:#9b2335;--green:#3c6e47;--mist:#2a2a2e;}}
-body{{font-family:Georgia,"Times New Roman",serif;margin:0;padding:1.2rem;background:radial-gradient(ellipse at top,#241c13 0%,var(--bg) 70%);color:var(--ink);min-height:100vh;}}
-h1,h2,h3{{font-weight:normal;letter-spacing:.04em;color:var(--gold);}}
-h1{{border-bottom:1px solid var(--line);padding-bottom:.3rem;}}
-a{{color:var(--gold);}} a:hover{{color:#e7c673;}}
-table{{border-collapse:collapse;width:100%;font-size:14px;background:var(--panel);}}
-td,th{{border:1px solid var(--line);padding:4px;vertical-align:top;color:var(--ink);}}
-th{{color:var(--gold);background:#2b2216;}}
-button,input,select,textarea{{font-family:inherit;background:#2b2216;color:var(--ink);border:1px solid var(--line);border-radius:2px;}}
-button{{cursor:pointer;padding:3px 8px;}} button:hover{{border-color:var(--gold);color:var(--gold);}}
-table.cal{{table-layout:fixed;}}
-table.cal td{{height:60px;text-align:center;border:1px solid var(--line);}}
-table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
-.cal-ok{{background:#1f3324;}} .cal-fail{{background:#3a1820;}}
-.cal-appr{{background:#3b2f14;}} .cal-plan,.cal-empty{{background:var(--panel);}}
-.today{{outline:2px solid var(--gold);}}
-.split{{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}}
-td.azioni{{min-width:190px;}}
-td.azioni form{{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}}
-td.azioni button{{text-align:left;width:100%;}}
-td.azioni input[type=text],td.azioni input:not([type]){{width:100%;box-sizing:border-box;}}
-.split>div{{flex:1;min-width:0;}}
-.viewer{{padding:12px;border:1px solid var(--line);min-height:360px;background:var(--mist);text-align:center;}}
-.mut{{color:var(--muted);font-style:italic;}}
+:root{--bg:#16120d;--panel:#211a12;--ink:#e6d8b8;--muted:#9c8d6c;--line:#4a3b26;--gold:#c9a24a;--crimson:#9b2335;--green:#3c6e47;--mist:#2a2a2e;}
+body{font-family:Georgia,"Times New Roman",serif;margin:0;padding:1.2rem;background:radial-gradient(ellipse at top,#241c13 0%,var(--bg) 70%);color:var(--ink);min-height:100vh;}
+h1,h2,h3{font-weight:normal;letter-spacing:.04em;color:var(--gold);}
+h1{border-bottom:1px solid var(--line);padding-bottom:.3rem;}
+a{color:var(--gold);} a:hover{color:#e7c673;}
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--panel);}
+td,th{border:1px solid var(--line);padding:4px;vertical-align:top;color:var(--ink);}
+th{color:var(--gold);background:#2b2216;}
+button,input,select,textarea{font-family:inherit;background:#2b2216;color:var(--ink);border:1px solid var(--line);border-radius:2px;}
+button{cursor:pointer;padding:3px 8px;} button:hover{border-color:var(--gold);color:var(--gold);}
+table.cal{table-layout:fixed;}
+table.cal td{height:60px;text-align:center;border:1px solid var(--line);}
+table.cal td a{display:block;color:inherit;text-decoration:none;height:100%;}
+.cal-ok{background:#1f3324;} .cal-fail{background:#3a1820;}
+.cal-appr{background:#3b2f14;} .cal-plan,.cal-empty{background:var(--panel);}
+.today{outline:2px solid var(--gold);}
+.split{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}
+td.azioni{min-width:190px;}
+td.azioni form{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}
+td.azioni button{text-align:left;width:100%;}
+td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:border-box;}
+.split>div{flex:1;min-width:0;}
+.viewer{padding:12px;border:1px solid var(--line);min-height:360px;background:var(--mist);text-align:center;}
+.mut{color:var(--muted);font-style:italic;}
 '''
 
-BASE_CSS = '''body{{font-family:system-ui,sans-serif;margin:1rem;}}
-table{{border-collapse:collapse;width:100%;font-size:14px;}}
-td,th{{border:1px solid #ccc;padding:4px;vertical-align:top;}}
-button{{margin:2px;}}
-table.cal{{table-layout:fixed;}}
-table.cal td{{height:60px;text-align:center;border:1px solid #ccc;}}
-table.cal td a{{display:block;color:inherit;text-decoration:none;height:100%;}}
-.cal-ok{{background:#c8e6c9;}} .cal-fail{{background:#ffcdd2;}}
-.cal-appr{{background:#fff9c4;}} .cal-plan,.cal-empty{{background:#fff;}}
-.today{{outline:2px solid #1565c0;}}
-.split{{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}}
-td.azioni{{min-width:190px;}}
-td.azioni form{{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}}
-td.azioni button{{text-align:left;width:100%;}}
-td.azioni input[type=text],td.azioni input:not([type]){{width:100%;box-sizing:border-box;}}
-.split>div{{flex:1;min-width:0;}}
-.viewer{{padding:12px;border:1px solid #ccc;min-height:360px;background:#fafafa;text-align:center;}}'''
+BASE_CSS = '''body{font-family:system-ui,sans-serif;margin:1rem;}
+table{border-collapse:collapse;width:100%;font-size:14px;}
+td,th{border:1px solid #ccc;padding:4px;vertical-align:top;}
+button{margin:2px;}
+table.cal{table-layout:fixed;}
+table.cal td{height:60px;text-align:center;border:1px solid #ccc;}
+table.cal td a{display:block;color:inherit;text-decoration:none;height:100%;}
+.cal-ok{background:#c8e6c9;} .cal-fail{background:#ffcdd2;}
+.cal-appr{background:#fff9c4;} .cal-plan,.cal-empty{background:#fff;}
+.today{outline:2px solid #1565c0;}
+.split{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}
+td.azioni{min-width:190px;}
+td.azioni form{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}
+td.azioni button{text-align:left;width:100%;}
+td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:border-box;}
+.split>div{flex:1;min-width:0;}
+.viewer{padding:12px;border:1px solid #ccc;min-height:360px;background:#fafafa;text-align:center;}'''
 
 
 def page_markup(title, body, landwar=False):
