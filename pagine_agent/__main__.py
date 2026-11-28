@@ -13,6 +13,7 @@ import tempfile
 from datetime import datetime
 
 from .facebook import FacebookPage
+from .instagram import InstagramPublisher
 from .media import LocalSource
 from .runner import run_cycle, telegram_notifier
 
@@ -30,6 +31,18 @@ class DryRunFacebook:
 
     def first_comment(self, post_id, message):
         print(f"[dry-run {self.tag}] primo commento: {message}")
+
+
+class DryRunInstagram:
+    def __init__(self, tag):
+        self.tag = tag
+
+    def publish_image(self, url, caption):
+        print(f"[dry-run {self.tag}] Instagram: pubblicherei {url}\n{caption}\n---")
+        return "dry-run"
+
+    def first_comment(self, media_id, message):
+        print(f"[dry-run {self.tag}] Instagram primo commento: {message}")
 
 
 def main(argv=None):
@@ -66,11 +79,18 @@ def main(argv=None):
         token = os.environ.get(page["token_env"], "")
         return FacebookPage(page["page_id"], token, ai_label=page.get("ai_label", True))
 
+    def ig_factory(page):
+        if args.dry_run:
+            return DryRunInstagram(page["tag"])
+        token = os.environ.get(page["token_env"], "")
+        return InstagramPublisher(page["instagram_account_id"], token)
+
     notify = None if args.dry_run else telegram_notifier(
         os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", ""))
     now = datetime.fromisoformat(args.now) if args.now else None
 
-    results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify)
+    results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify,
+                        ig_factory=ig_factory)
     if not results:
         print("Nessuna riga da pubblicare in questo ciclo")
     for tag, day, kind, outcome in results:

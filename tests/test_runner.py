@@ -114,3 +114,109 @@ def test_failed_is_retried_after_retry_window(tmp_path):
     ok = FakeFB()
     later = run_cycle(config, pages, sources, lambda p: ok, now=_now("19:40"))
     assert later == [("SdS", DAY, "Testo", "published")]
+
+
+class FakeIG:
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    def publish_image(self, url, caption):
+        self.calls.append(("publish", url, caption))
+        if self.fail:
+            from pagine_agent.facebook import FacebookError
+            raise FacebookError("errore finto Instagram")
+        return f"media-{len(self.calls)}"
+
+    def first_comment(self, media_id, message):
+        self.calls.append(("comment", media_id, message))
+
+
+class PublicLocal(LocalSource):
+    def public_url(self, folder, name):
+        return f"https://example.test/{folder}/{name}"
+
+
+def _rowp(giorno, tipo, ora, testo="", piattaforme="facebook", link=""):
+    cells = {"GIORNO": str(giorno), "TIPO": tipo, "ORA": ora, "TESTO": testo,
+             "HASHTAGS": "#test", "PIATTAFORME": piattaforme, "LINK NEL PRIMO COMMENTO": link,
+             "APPROVATO": "sì"}
+    names = HEADER.split(";")
+    return ";".join(cells.get(name, "") for name in names)
+
+
+def _setup_public(tmp_path, rows):
+    config, pages, sources = _setup(tmp_path, rows)
+    pages = [{**pages[0], "instagram_account_id": "17841407308300181"}]
+    sources = {"SdS": PublicLocal(sources["SdS"].root)}
+    return config, pages, sources
+
+
+def test_platforms_parsing():
+    from pagine_agent.registry import parse_registry
+    text = "\n".join([HEADER,
+                      _rowp(DAY, "Post", "19:00", piattaforme="facebook,instagram"),
+                      _rowp(DAY, "Post", "20:00", piattaforme=""),
+                      _rowp(DAY, "Post", "21:00", piattaforme="instagram")])
+    rows = parse_registry(text)
+    assert rows[0].platforms == ["facebook", "instagram"]
+    assert rows[1].platforms == ["facebook"]
+    assert rows[2].platforms == ["instagram"]
+
+
+def test_instagram_only_publishes_image_with_public_url(tmp_path):
+    config, pages, sources = _setup_public(tmp_path, [_rowp(DAY, "Post", "19:00", "Testo IG",
+                                                           "instagram", link="https://example.com/x")])
+    fb, ig = FakeFB(), FakeIG()
+    results = run_cycle(config, pages, sources, lambda p: fb, now=_now("19:30"),
+                        ig_factory=lambda p: ig)
+    assert results == [("SdS", DAY, "Post", "published")]
+    assert fb.calls == []
+    assert ig.calls[0][0] == "publish"
+    assert ig.calls[0][1] == f"https://example.test/Images/{DAY:03d}.jpg"
+    assert ig.calls[0][2].startswith("Testo IG")
+    assert ig.calls[1] == ("comment", "media-1", "https://example.com/x")
+    state = json.loads((tmp_path / "state" / "SdS.json").read_text())
+    assert state[f"{DAY}:Post:0:instagram"]["status"] == "published"
+    assert f"{DAY}:Post:0" not in state
+
+
+def test_both_platforms_keep_separate_state(tmp_path):
+    config, pages, sources = _setup_public(tmp_path, [_rowp(DAY, "Post", "19:00", "Testo",
+                                                           "facebook,instagram")])
+    fb, ig = FakeFB(), FakeIG()
+    results = run_cycle(config, pages, sources, lambda p: fb, now=_now("19:30"),
+                        ig_factory=lambda p: ig)
+    assert sorted(r[3] for r in results) == ["published", "published"]
+    state = json.loads((tmp_path / "state" / "SdS.json").read_text())
+    assert state[f"{DAY}:Post:0"]["status"] == "published"
+    assert state[f"{DAY}:Post:0:instagram"]["status"] == "published"
+    again = run_cycle(config, pages, sources, lambda p: fb, now=_now("19:40"),
+                      ig_factory=lambda p: ig)
+    assert again == []
+
+
+def test_instagram_text_only_is_skipped(tmp_path):
+    config, pages, sources = _setup_public(tmp_path, [_rowp(DAY, "Testo", "19:00", "Solo testo",
+                                                           "instagram")])
+    ig = FakeIG()
+    results = run_cycle(config, pages, sources, lambda p: FakeFB(), now=_now("19:05"),
+                        ig_factory=lambda p: ig)
+    assert results == [("SdS", DAY, "Testo", "skipped-platform")]
+    assert ig.calls == []
+
+
+def test_instagram_not_configured_is_skipped(tmp_path):
+    config, pages, sources = _setup_public(tmp_path, [_rowp(DAY, "Post", "19:00", "T", "instagram")])
+    results = run_cycle(config, pages, sources, lambda p: FakeFB(), now=_now("19:05"))
+    assert results == [("SdS", DAY, "Post", "skipped-platform")]
+
+
+def test_instagram_failure_is_retried(tmp_path):
+    config, pages, sources = _setup_public(tmp_path, [_rowp(DAY, "Post", "19:00", "T", "instagram")])
+    first = run_cycle(config, pages, sources, lambda p: FakeFB(), now=_now("19:05"),
+                      ig_factory=lambda p: FakeIG(fail=True))
+    assert first == [("SdS", DAY, "Post", "failed")]
+    later = run_cycle(config, pages, sources, lambda p: FakeFB(), now=_now("19:40"),
+                      ig_factory=lambda p: FakeIG())
+    assert later == [("SdS", DAY, "Post", "published")]

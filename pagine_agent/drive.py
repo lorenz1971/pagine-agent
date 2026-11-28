@@ -79,6 +79,14 @@ class DriveSource:
                 handle.write(self._download(file_id))
         return target
 
+    def public_url(self, folder, name):
+        """URL di download diretto, leggibile da Instagram (la cartella deve essere pubblica)."""
+        self.list(folder)
+        file_id = self._listing[folder].get(name)
+        if not file_id:
+            raise MediaError(f"{name} non trovato in {folder}")
+        return f"https://drive.google.com/uc?export=download&id={file_id}"
+
     def read_text(self, folder, name):
         with open(self.local_path(folder, name), encoding="utf-8") as handle:
             return handle.read().strip()

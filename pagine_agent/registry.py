@@ -62,6 +62,15 @@ class Row:
         return self.get("TESTO")
 
     @property
+    def platforms(self):
+        """Piattaforme della riga: PIATTAFORME vuota = facebook; «facebook,instagram» = entrambe.
+        Valori sconosciuti restano nell'elenco e vengono scartati dal runner."""
+        raw = self.get("PIATTAFORME").lower()
+        if not raw:
+            return ["facebook"]
+        return [name.strip() for name in raw.split(",") if name.strip()]
+
+    @property
     def first_comment(self):
         return self.get("LINK NEL PRIMO COMMENTO")
 

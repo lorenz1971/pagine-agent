@@ -41,6 +41,9 @@ class LocalSource:
     def local_path(self, folder, name):
         return os.path.join(self.root, folder, name)
 
+    def public_url(self, folder, name):
+        raise MediaError("URL pubblico disponibile solo con Google Drive")
+
     def csv_text(self, name):
         with open(os.path.join(self.root, name), encoding="utf-8-sig") as handle:
             return handle.read()
