@@ -1,7 +1,8 @@
 {
   "332:Post:0": {
-    "error": "Facebook API 403: {\"error\":{\"message\":\"(#200) Unpublished posts must be posted to a page as the page itself.\",\"type\":\"OAuthException\",\"code\":200,\"fbtrace_id\":\"AcBdBdYPr4MdQ3mgciDnYJu\"}}",
-    "last_attempt": "2026-11-28T00:07:43+00:00",
-    "status": "failed"
+    "error": "",
+    "last_attempt": "2026-11-28T00:39:38+00:00",
+    "post_id": "860137250508130_122148513051050097",
+    "status": "published"
   }
 }
