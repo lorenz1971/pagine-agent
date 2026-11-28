@@ -19,6 +19,14 @@
       "drive_folder_id": "1dOX9vC3fn7EGvfoEIQKLw9HkMjnBUnkQ",
       "token_env": "FB_TOKEN_CDL",
       "ai_label": false
+    },
+    {
+      "tag": "PdP",
+      "page_id": "61594977069107",
+      "registry_file": "reg2026.csv",
+      "drive_folder_id": "1BlTBzAxNIintZd1C3BVeiyh-S2TOrT3S",
+      "token_env": "FB_TOKEN_PROVA",
+      "ai_label": false
     }
   ]
 }

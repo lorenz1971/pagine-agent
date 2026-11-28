@@ -31,6 +31,7 @@ jobs:
           GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
           FB_TOKEN_SDS: ${{ secrets.FB_TOKEN_SDS }}
           FB_TOKEN_CDL: ${{ secrets.FB_TOKEN_CDL }}
+          FB_TOKEN_PROVA: ${{ secrets.FB_TOKEN_PROVA }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -m pagine_agent
