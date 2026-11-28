@@ -3,6 +3,7 @@
   "state_dir": "state",
   "grace_minutes": 30,
   "retry_minutes": 30,
+  "pubblicazioni_file_id": "1HPyymn8jTARTfYONHKFEwdfTrJ6GLZpI",
   "pages": [
     {
       "tag": "SdS",

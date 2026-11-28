@@ -40,7 +40,7 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
-               guest_user=None, guest_password=None):
+               guest_user=None, guest_password=None, uscite=None):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
@@ -168,6 +168,40 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             return f'<img src="{url}" alt="" style="max-width:100%;max-height:75vh">'
         return f'<video src="{url}" controls preload="metadata" style="max-width:100%;max-height:75vh"></video>'
 
+    def roll_html():
+        """Colonna «Prossime uscite» a destra delle fasce, da pubblicazioni.json."""
+        data = uscite() if uscite else None
+        if not data:
+            return ""
+        hoy = datetime.now(tz).date()
+        items = []
+        for x in data.get("in_corso", []):
+            if not x.get("data"):
+                continue
+            try:
+                when = date.fromisoformat(x["data"])
+            except ValueError:
+                continue
+            if when >= hoy - timedelta(days=1):
+                items.append((when, x))
+        if not items:
+            return ""
+        items.sort(key=lambda item: item[0])
+        lis = "".join(
+            f'<li><span class="roll-date">{when.day} {MESI[when.month - 1]} {when.year}</span>'
+            f'<span class="roll-title">{h(x.get("titolo_esteso", ""))}</span></li>'
+            for when, x in items)
+        # Ogni metà del nastro ripete le uscite fino a coprire la colonna: lo scorrimento resta continuo.
+        block = lis
+        while block.count("<li>") < 20:
+            block += lis
+        seconds = max(20, block.count("<li>") * 3)
+        return (f'<aside class="roll" aria-label="Prossime uscite">'
+                f'<div class="roll-head">Prossime uscite</div>'
+                f'<div class="roll-viewport"><div class="roll-track" style="animation-duration:{seconds}s">'
+                f'<ul>{block}</ul><ul aria-hidden="true">{block}</ul>'
+                f'</div></div></aside>')
+
     @app.get("/", response_class=HTMLResponse)
     def home(_=Depends(require_auth)):
         bands = "".join(
@@ -178,7 +212,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             + '</section>'
             for p in pages)
         logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
-        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="bands">{bands}</div>{logout}')
+        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll_html()}</div>{logout}')
 
     @app.get("/calendario", response_class=HTMLResponse)
     def calendar_view(tag: str = "", _=Depends(require_auth)):
@@ -545,6 +579,20 @@ HOME_CSS = '''body{background:#efe3c6;}
 .band-img{display:block;width:100%;height:220px;object-fit:cover;background:#ddd;}
 .band-empty{background:linear-gradient(135deg,#c9c0ab,#8a8170);}
 @media (max-width:700px){.band-link{height:80px;font-size:17px;}.band-img{height:150px;}}
+.home-row{display:flex;gap:16px;align-items:stretch;max-width:1140px;margin:0 auto;}
+.home-row .bands{flex:1;min-width:0;margin:0;max-width:900px;}
+.roll{width:240px;flex:none;background:#2a2318;color:#e9d7aa;border-top:1px solid #8a6d1e;border-bottom:1px solid #8a6d1e;display:flex;flex-direction:column;overflow:hidden;}
+.roll-head{padding:10px 12px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;border-bottom:1px solid #8a6d1e;}
+.roll-viewport{position:relative;flex:1;overflow:hidden;min-height:200px;}
+.roll-track{animation:roll-up linear infinite;}
+.roll-track:hover{animation-play-state:paused;}
+.roll-track ul{margin:0;padding:0;list-style:none;}
+.roll li{padding:10px 12px;border-bottom:1px solid #4a3d24;}
+.roll-date{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.85;}
+.roll-title{display:block;font-size:14px;line-height:1.35;}
+@keyframes roll-up{from{transform:translateY(0);}to{transform:translateY(-50%);}}
+@media (max-width:700px){.roll{display:none;}.home-row{display:block;}}
+@media (prefers-reduced-motion:reduce){.roll-track{animation:none;}}
 '''
 
 TESTO_CSS_TAG = ('<style>.testo-row td{border:none;padding:0 4px 14px;}'
@@ -750,6 +798,8 @@ def from_environment():
         config = json.load(handle)
     service = drive_service(os.environ["GDRIVE_SA_JSON"])
     state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
+    from webapp.pubblicazioni import PubblicazioniSource
+    uscite = PubblicazioniSource(service, config["pubblicazioni_file_id"]).get
 
     def registry_for(page):
         return DriveRegistry(service, page["drive_folder_id"], page["registry_file"])
@@ -760,7 +810,7 @@ def from_environment():
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
                       guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
-                      media_for=media_for)
+                      media_for=media_for, uscite=uscite)
 
 
 app = None
