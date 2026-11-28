@@ -361,3 +361,69 @@ def test_day_view_without_post_shows_dash(client):
     client.state.data = {}
     response = client.get(f"/p/SdS?giorno={DAY - 0}", headers=client.creds)
     assert "apri post" not in response.text
+
+
+# ---- utente guest (sola lettura) ------------------------------------------
+
+@pytest.fixture
+def guest_client():
+    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+    state = FakeState()
+    pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x"}]
+    app = create_app(pages, lambda page: registry, state, timezone="Europe/Rome",
+                     auth_user="lorenzo", auth_password="segreta",
+                     guest_user="ospite", guest_password="visita")
+    tc = TestClient(app)
+    tc.registry = registry
+    tc.state = state
+    tc.guest = {"Authorization": "Basic " + base64.b64encode(b"ospite:visita").decode()}
+    return tc
+
+
+def test_guest_can_view_day(guest_client):
+    response = guest_client.get("/p/SdS?giorno=330", headers=guest_client.guest, follow_redirects=False)
+    assert response.status_code == 200
+
+
+def test_guest_cannot_approve(guest_client):
+    response = guest_client.post("/p/SdS/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                                 headers=guest_client.guest, follow_redirects=False)
+    assert response.status_code == 403
+    assert read_csv(guest_client.registry.text)[1][0].approved is True
+
+
+def test_guest_cannot_add_or_delete(guest_client):
+    before = guest_client.registry.text
+    r1 = guest_client.post("/p/SdS/aggiungi", data={"giorno": "330", "TIPO": "Testo", "ORA": "10:00"},
+                           headers=guest_client.guest, follow_redirects=False)
+    r2 = guest_client.post("/p/SdS/riga/1/elimina", data={"giorno": "330"},
+                           headers=guest_client.guest, follow_redirects=False)
+    assert r1.status_code == 403 and r2.status_code == 403
+    assert guest_client.registry.text == before
+
+
+def test_guest_login_cookie_is_read_only(guest_client):
+    response = guest_client.post("/login", data={"username": "ospite", "password": "visita",
+                                                 "next": "/p/SdS?giorno=330"}, follow_redirects=False)
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"].split("pa_session=")[1].split(";")[0]
+    assert cookie.startswith("g")
+    jar = {"Cookie": f"pa_session={cookie}"}
+    assert guest_client.get("/p/SdS?giorno=330", headers=jar, follow_redirects=False).status_code == 200
+    denied = guest_client.post("/p/SdS/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                               headers=jar, follow_redirects=False)
+    assert denied.status_code == 403
+
+
+def test_admin_still_writes_with_guest_configured(guest_client):
+    headers = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
+    response = guest_client.post("/p/SdS/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                                 headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+    assert read_csv(guest_client.registry.text)[1][0].approved is False
+
+
+def test_wrong_guest_password_rejected(guest_client):
+    response = guest_client.post("/login", data={"username": "ospite", "password": "sbagliata",
+                                                 "next": "/"}, follow_redirects=False)
+    assert response.status_code == 401

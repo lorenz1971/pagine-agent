@@ -4,7 +4,8 @@ Funzioni: vedere lo stato dei post del giorno, approvare, modificare testo/hasht
 riprovare, saltare o segnare come pubblicato. Accesso con utente e password (HTTP Basic).
 
 Configurazione (variabili d'ambiente):
-  APP_USER, APP_PASSWORD          accesso alla web app
+  APP_USER, APP_PASSWORD          accesso alla web app (completo)
+  GUEST_USER, GUEST_PASSWORD      accesso di sola lettura (opzionale)
   GDRIVE_SA_JSON                  service account con accesso in scrittura alle cartelle Drive
   GITHUB_TOKEN                    token fine-grained, solo contenuti del repository pagine-agent
   GITHUB_REPO                     es. lorenz1971/pagine-agent
@@ -37,7 +38,8 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
-               calendar_year=2026, auth_user=None, auth_password=None, media_for=None):
+               calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
+               guest_user=None, guest_password=None):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
@@ -52,23 +54,45 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         ok_pass = secrets.compare_digest(password.encode(), auth_password.encode())
         return ok_user and ok_pass
 
-    def cookie_ok(request):
+    def guest_ok(username, password):
+        if not (guest_user and guest_password):
+            return False
+        ok_user = secrets.compare_digest(username.encode(), guest_user.encode())
+        ok_pass = secrets.compare_digest(password.encode(), guest_password.encode())
+        return ok_user and ok_pass
+
+    def cookie_role(request):
+        """'admin', 'guest' oppure None, dal cookie di sessione firmato."""
         raw = request.cookies.get(SESSION_COOKIE, "")
-        if not auth_password or "." not in raw:
-            return False
-        expires, signature = raw.rsplit(".", 1)
+        if "." not in raw:
+            return None
+        head, signature = raw.rsplit(".", 1)
+        role, expires = ("guest", head[1:]) if head.startswith("g") else ("admin", head)
         if not expires.isdigit() or int(expires) < int(time.time()):
-            return False
-        expected = session_signature(auth_password, expires)
-        return secrets.compare_digest(signature, expected)
+            return None
+        key = guest_password if role == "guest" else auth_password
+        if not key:
+            return None
+        expected = session_signature(key, expires, role)
+        return role if secrets.compare_digest(signature, expected) else None
 
     def require_auth(request: Request, credentials: HTTPBasicCredentials | None = Depends(security)):
         if credentials and credentials_ok(credentials.username, credentials.password):
+            request.state.role = "admin"
             return
-        if cookie_ok(request):
+        if credentials and guest_ok(credentials.username, credentials.password):
+            request.state.role = "guest"
+            return
+        role = cookie_role(request)
+        if role:
+            request.state.role = role
             return
         target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         raise HTTPException(status_code=303, headers={"Location": f"/login?next={quote(target)}"})
+
+    def require_write(request: Request, _=Depends(require_auth)):
+        if getattr(request.state, "role", "admin") == "guest":
+            raise HTTPException(status_code=403, detail="Accesso di sola lettura: non puoi modificare nulla.")
 
     @app.get("/login", response_class=HTMLResponse)
     def login_form(next: str = "/", error: str = ""):
@@ -77,14 +101,20 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     @app.post("/login")
     def login_submit(username: str = Form(...), password: str = Form(...),
                      remember: str = Form(""), next_url: str = Form("/", alias="next")):
-        if not credentials_ok(username, password):
+        if credentials_ok(username, password):
+            role = "admin"
+        elif guest_ok(username, password):
+            role = "guest"
+        else:
             return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati.")),
                                 status_code=401)
         days = 30 if remember else None
         lifetime = 30 * 24 * 3600 if remember else 12 * 3600
         expires = str(int(time.time()) + lifetime)
+        key = auth_password if role == "admin" else guest_password
+        head = expires if role == "admin" else "g" + expires
         response = RedirectResponse(safe_next(next_url), status_code=303)
-        response.set_cookie(SESSION_COOKIE, f"{expires}.{session_signature(auth_password, expires)}",
+        response.set_cookie(SESSION_COOKIE, f"{head}.{session_signature(key, expires, role)}",
                             httponly=True, secure=True, samesite="lax",
                             max_age=(days * 24 * 3600) if days else None)
         return response
@@ -286,7 +316,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
 
     @app.post("/p/{tag}/approva")
     def approve(tag: str, index: int = Form(...), valore: str = Form(...),
-                giorno: int = Form(...), _=Depends(require_auth)):
+                giorno: int = Form(...), _=Depends(require_write)):
         page = page_or_404(tag)
         try:
             header, rows, md5 = load_registry(page)
@@ -323,7 +353,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     def edit_save(tag: str, index: int, giorno: int = Form(...),
                   ORA: str = Form(""), TESTO: str = Form(""), HASHTAGS: str = Form(""),
                   LINK: str = Form("", alias="LINK NEL PRIMO COMMENTO"),
-                  _=Depends(require_auth)):
+                  _=Depends(require_write)):
         page = page_or_404(tag)
         if ORA:
             try:
@@ -346,7 +376,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     @app.post("/p/{tag}/aggiungi")
     def add_row(tag: str, giorno: int = Form(...), TIPO: str = Form(...), ORA: str = Form(...),
                 ARGOMENTO: str = Form(""), TESTO: str = Form(""), HASHTAGS: str = Form(""),
-                LINK: str = Form("", alias="LINK NEL PRIMO COMMENTO"), _=Depends(require_auth)):
+                LINK: str = Form("", alias="LINK NEL PRIMO COMMENTO"), _=Depends(require_write)):
         page = page_or_404(tag)
         if TIPO not in TIPI:
             raise HTTPException(status_code=400, detail="TIPO deve essere Post, Video o Testo")
@@ -368,7 +398,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
 
     @app.post("/p/{tag}/riga/{index}/elimina")
-    def delete_row(tag: str, index: int, giorno: int = Form(...), _=Depends(require_auth)):
+    def delete_row(tag: str, index: int, giorno: int = Form(...), _=Depends(require_write)):
         page = page_or_404(tag)
         try:
             header, rows, md5 = load_registry(page)
@@ -392,7 +422,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
 
     @app.post("/p/{tag}/riga/{index}/media")
     def upload_media(tag: str, index: int, giorno: int = Form(...),
-                     file: UploadFile = File(...), _=Depends(require_auth)):
+                     file: UploadFile = File(...), _=Depends(require_write)):
         page = page_or_404(tag)
         if media_for is None:
             raise HTTPException(status_code=503, detail="Cartelle media non configurate")
@@ -421,7 +451,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
 
     @app.post("/p/{tag}/stato")
     def change_state(tag: str, key: str = Form(...), azione: str = Form(...),
-                     giorno: int = Form(...), post_id: str = Form(""), _=Depends(require_auth)):
+                     giorno: int = Form(...), post_id: str = Form(""), _=Depends(require_write)):
         page_or_404(tag)
         if azione not in STATE_ACTIONS:
             raise HTTPException(status_code=400, detail="Azione sconosciuta")
@@ -503,9 +533,10 @@ class _NameSource:
         return name
 
 
-def session_signature(password, expires):
+def session_signature(password, expires, role="admin"):
     key = hashlib.sha256(("pagine-agent-session:" + password).encode()).digest()
-    return hmac.new(key, expires.encode(), hashlib.sha256).hexdigest()
+    message = expires if role == "admin" else f"{role}:{expires}"
+    return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
 
 
 def safe_next(target):
@@ -588,6 +619,7 @@ def from_environment():
 
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
+                      guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
                       media_for=media_for)
 
 
