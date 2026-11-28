@@ -10,7 +10,7 @@
       "registry_file": "reg2026.csv",
       "drive_folder_id": "1mjR6g7poVRDzTMLtcObzQDRMwGPbFTXb",
       "token_env": "FB_TOKEN_SDS",
-      "ai_label": true
+      "ai_label": false
     },
     {
       "tag": "CdL",
@@ -18,7 +18,7 @@
       "registry_file": "reg2026.csv",
       "drive_folder_id": "1dOX9vC3fn7EGvfoEIQKLw9HkMjnBUnkQ",
       "token_env": "FB_TOKEN_CDL",
-      "ai_label": true
+      "ai_label": false
     }
   ]
 }

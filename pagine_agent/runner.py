@@ -17,6 +17,9 @@ from .registry import occurrences, parse_registry
 from .state import PageState
 
 
+AI_FLAG_VALUES = ("sì", "si", "yes", "true", "1")
+
+
 def run_cycle(config, pages_cfg, sources, fb_factory, now=None, notify=None):
     """sources: {tag: fonte con csv_text() e media}; fb_factory(page) -> FacebookPage.
     Restituisce la lista di esiti (tag, giorno, tipo, esito)."""
@@ -81,7 +84,8 @@ def _publish_row(tag, key, row, occ, resolver, fb, state, now, notify):
     if not text.strip():
         return _fail(tag, key, state, now, "Testo vuoto", notify, day)
     try:
-        post_id = fb.publish(text, images=images, video=video)
+        ai_label = row.get("CONTENUTO_IA").lower() in AI_FLAG_VALUES
+        post_id = fb.publish(text, images=images, video=video, ai_label=ai_label)
     except (FacebookError, MediaError, OSError) as exc:
         return _fail(tag, key, state, now, str(exc), notify, day)
     state.set(key, status="published", post_id=post_id, error="", last_attempt=_iso(now))

@@ -36,11 +36,11 @@ class FacebookPage:
         self.max_retries = max(1, max_retries)
 
     # ---- pubblicazione -------------------------------------------------
-    def publish(self, text, images=(), video=None):
+    def publish(self, text, images=(), video=None, ai_label=False):
         """Restituisce l'id del post sul feed. images e video sono percorsi locali."""
         if video:
-            return self._upload_video(video, text)
-        media_ids = [self._upload_photo(path) for path in images]
+            return self._upload_video(video, text, ai_label=ai_label)
+        media_ids = [self._upload_photo(path, ai_label=ai_label) for path in images]
         fields = {"message": text}
         if media_ids:
             fields["attached_media"] = json.dumps([{"media_fbid": m} for m in media_ids])
@@ -55,17 +55,17 @@ class FacebookPage:
         return response.get("id")
 
     # ---- interni -------------------------------------------------------
-    def _upload_photo(self, path):
+    def _upload_photo(self, path, ai_label=False):
         response = self._post(f"{self.page_id}/photos", {"published": "false"},
-                              file_field="source", file_path=path)
+                              file_field="source", file_path=path, ai_label=ai_label)
         photo_id = response.get("id")
         if not photo_id:
             raise FacebookError("Upload foto senza id", response=response)
         return photo_id
 
-    def _upload_video(self, path, description):
+    def _upload_video(self, path, description, ai_label=False):
         response = self._post(f"{self.page_id}/videos", {"description": description},
-                              file_field="source", file_path=path)
+                              file_field="source", file_path=path, ai_label=ai_label)
         video_id = response.get("id")
         if not video_id:
             raise FacebookError("Upload video senza id", response=response)
@@ -82,14 +82,14 @@ class FacebookPage:
             time.sleep(delay)
         return None
 
-    def _post(self, endpoint, fields, file_field=None, file_path=None):
+    def _post(self, endpoint, fields, file_field=None, file_path=None, ai_label=False):
         url = f"{self.base}/{endpoint.lstrip('/')}"
         headers = {"User-Agent": "pagine-agent/1.0"}
         fields = {**fields, "access_token": self.token}
         tmp_path = None
         if file_path:
             upload = file_path
-            if self.ai_label:
+            if ai_label:
                 tagged = with_ai_disclosure(file_path)
                 if tagged != file_path:
                     tmp_path = tagged

@@ -21,8 +21,8 @@ class FakeFB:
         self.calls = []
         self.fail = fail
 
-    def publish(self, text, images=(), video=None):
-        self.calls.append((text, tuple(images), video))
+    def publish(self, text, images=(), video=None, ai_label=False):
+        self.calls.append((text, tuple(images), video, ai_label))
         if self.fail:
             from pagine_agent.facebook import FacebookError
             raise FacebookError("errore finto")
