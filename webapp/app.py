@@ -537,7 +537,8 @@ td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:bor
 .mut{color:var(--muted);font-style:italic;}
 '''
 
-HOME_CSS = '''.bands{display:flex;flex-direction:column;gap:18px;max-width:900px;margin:0 auto;}
+HOME_CSS = '''body{background:#efe3c6;}
+.bands{display:flex;flex-direction:column;gap:18px;max-width:900px;margin:0 auto;}
 .band{display:flex;flex-direction:column;}
 .band-link{display:flex;align-items:center;justify-content:center;height:110px;background:#e9d7aa;color:#2a2318;text-decoration:none;font-size:22px;letter-spacing:.08em;text-transform:uppercase;border-top:1px solid #8a6d1e;border-bottom:1px solid #8a6d1e;}
 .band-link:hover{background:#dfc896;}
