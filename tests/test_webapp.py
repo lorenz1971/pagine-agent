@@ -454,3 +454,10 @@ def test_home_shows_one_band_per_page(client):
     assert response.text.count('class="band"') == 1
     assert 'class="band-link" href="/p/SdS"' in response.text
     assert "band-empty" in response.text
+
+
+def test_day_page_shows_full_text_below_row(client):
+    response = client.get("/p/SdS?giorno=330", headers=client.creds)
+    assert response.status_code == 200
+    assert 'class="testo-box"' in response.text
+    assert "testo-row" in response.text

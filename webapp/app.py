@@ -252,7 +252,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<label>Vai al giorno (1-366) <input type="number" name="giorno" min="1" max="366" '
                 f'value="{day}" required></label> '
                 f'<button type="submit">Vai</button></form>',
-                '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th><th>Testo</th>'
+                TESTO_CSS_TAG + '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th>'
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th><th>Azioni</th></tr>']
         listing = media_listing(page)
         day_rows = [r for r in rows if r.day == day and r.kind]
@@ -293,12 +293,13 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             body.append(
                 f"<tr><td>{h(row.get('ORA'))}</td><td>{h(row.kind)}</td>"
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
-                f"<td>{h(row.text[:160])}{'…' if len(row.text) > 160 else ''}</td>"
                 f"<td>{h(row.media or '(auto)')}</td>"
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
                 f"<td>{post_link(entry)}</td>"
-                f'<td class="azioni">{azioni}</td></tr>')
+                f'<td class="azioni">{azioni}</td></tr>'
+                f'<tr class="testo-row"><td colspan="8"><div class="testo-box">'
+                f'<span class="lbl">Testo</span>{h(row.text)}</div></td></tr>')
         body.append("</table>")
         target = next((r for r in day_rows if r.index == mostra), None)
         if target is None:
@@ -534,6 +535,12 @@ HOME_CSS = '''.bands{display:flex;flex-direction:column;gap:18px;max-width:900px
 .band-empty{background:linear-gradient(135deg,#c9c0ab,#8a8170);}
 @media (max-width:700px){.band-link{height:80px;font-size:17px;}.band-img{height:150px;}}
 '''
+
+TESTO_CSS_TAG = ('<style>.testo-row td{border:none;padding:0 4px 14px;}'
+                 '.testo-box{background:#f7f5ef;border:1px solid #ddd;border-radius:8px;'
+                 'padding:10px 12px;font-size:15px;line-height:1.6;max-width:68ch;white-space:normal;}'
+                 '.testo-box .lbl{display:block;font-size:12px;color:#666;margin-bottom:4px;}'
+                 '@media (max-width:700px){.testo-box{max-width:none;}}</style>')
 
 BASE_CSS = '''body{font-family:system-ui,sans-serif;margin:1rem;}
 table{border-collapse:collapse;width:100%;font-size:14px;}
