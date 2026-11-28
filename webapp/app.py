@@ -537,9 +537,9 @@ HOME_CSS = '''.bands{display:flex;flex-direction:column;gap:18px;max-width:900px
 '''
 
 TESTO_CSS_TAG = ('<style>.testo-row td{border:none;padding:0 4px 14px;}'
-                 '.testo-box{background:#f7f5ef;border:1px solid #ddd;border-radius:8px;'
+                 '.testo-box{background:var(--panel,#f7f5ef);color:var(--ink,#222);border:1px solid var(--line,#ddd);border-radius:8px;'
                  'padding:10px 12px;font-size:15px;line-height:1.6;max-width:68ch;white-space:normal;}'
-                 '.testo-box .lbl{display:block;font-size:12px;color:#666;margin-bottom:4px;}'
+                 '.testo-box .lbl{display:block;font-size:12px;color:var(--muted,#666);margin-bottom:4px;}'
                  '@media (max-width:700px){.testo-box{max-width:none;}}</style>')
 
 BASE_CSS = '''body{font-family:system-ui,sans-serif;margin:1rem;}
