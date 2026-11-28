@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 
 from pagine_agent.media import MediaError, MediaResolver, stem_suffix
 from pagine_agent.registry import Row, occurrences, read_csv, write_csv
@@ -43,6 +44,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
+    app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
     security = HTTPBasic(auto_error=False)
     tz = ZoneInfo(timezone)
     by_tag = {p["tag"]: p for p in pages}

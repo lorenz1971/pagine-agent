@@ -475,3 +475,10 @@ def test_admin_actions_are_in_toolbar_above_table(client):
 def test_guest_toolbar_has_no_write_buttons(guest_client):
     response = guest_client.get("/p/SdS?giorno=330", headers=guest_client.guest, follow_redirects=False)
     assert ">riprova<" not in response.text and ">elimina<" not in response.text
+
+
+def test_home_images_are_served_locally(client):
+    for name in ("cdl.jpg", "sds.jpg", "pdp.jpg"):
+        r = client.get(f"/static/home/{name}")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/jpeg"
