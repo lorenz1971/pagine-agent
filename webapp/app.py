@@ -539,8 +539,8 @@ td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:bor
 
 HOME_CSS = '''.bands{display:flex;flex-direction:column;gap:18px;max-width:900px;margin:0 auto;}
 .band{display:flex;flex-direction:column;}
-.band-link{display:flex;align-items:center;justify-content:center;height:110px;background:#f4f1ea;color:#222;text-decoration:none;font-size:22px;letter-spacing:.08em;text-transform:uppercase;border-top:1px solid #8a7a55;border-bottom:1px solid #8a7a55;}
-.band-link:hover{background:#ebe5d6;}
+.band-link{display:flex;align-items:center;justify-content:center;height:110px;background:#e9d7aa;color:#2a2318;text-decoration:none;font-size:22px;letter-spacing:.08em;text-transform:uppercase;border-top:1px solid #8a6d1e;border-bottom:1px solid #8a6d1e;}
+.band-link:hover{background:#dfc896;}
 .band-img{display:block;width:100%;height:220px;object-fit:cover;background:#ddd;}
 .band-empty{background:linear-gradient(135deg,#c9c0ab,#8a8170);}
 @media (max-width:700px){.band-link{height:80px;font-size:17px;}.band-img{height:150px;}}
