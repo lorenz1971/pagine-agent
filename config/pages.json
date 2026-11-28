@@ -12,7 +12,7 @@
       "token_env": "FB_TOKEN_SDS",
       "ai_label": false,
       "nome": "Sangue delle Stelle",
-      "home_image": ""
+      "home_image": "https://cdn.openart.ai/openart-ai/production/2026-11/create-image/0NygkE55Xkkxm0elu2Ct/gpt-image-2.5-flare-1_1795900265813_f2eb4c92.png"
     },
     {
       "tag": "CdL",
@@ -23,7 +23,7 @@
       "ai_label": false,
       "instagram_account_id": "17841407308300181",
       "nome": "Cronache da Landwar",
-      "home_image": ""
+      "home_image": "https://cdn.openart.ai/openart-ai/production/2026-11/create-image/0NygkE55Xkkxm0elu2Ct/gpt-image-2.5-flare-1_1795900261396_c65498f7.png"
     },
     {
       "tag": "PdP",
@@ -33,7 +33,7 @@
       "token_env": "FB_TOKEN_PROVA",
       "ai_label": false,
       "nome": "Pagina di prova",
-      "home_image": ""
+      "home_image": "https://cdn.openart.ai/openart-ai/production/2026-11/create-image/0NygkE55Xkkxm0elu2Ct/gpt-image-2.5-flare-1_1795900264445_9533186e.png"
     }
   ]
 }
