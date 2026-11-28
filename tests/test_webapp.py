@@ -427,3 +427,22 @@ def test_wrong_guest_password_rejected(guest_client):
     response = guest_client.post("/login", data={"username": "ospite", "password": "sbagliata",
                                                  "next": "/"}, follow_redirects=False)
     assert response.status_code == 401
+
+
+def test_guest_day_page_has_no_write_controls(guest_client):
+    response = guest_client.get("/p/SdS?giorno=330", headers=guest_client.guest, follow_redirects=False)
+    assert response.status_code == 200
+    body = response.text
+    assert '/approva"' not in body
+    assert "/stato\"" not in body
+    assert "/elimina\"" not in body
+    assert "/aggiungi\"" not in body
+    assert ">modifica<" not in body
+    assert ">anteprima<" in body
+
+
+def test_admin_day_page_has_write_controls(client):
+    response = client.get("/p/SdS?giorno=330", headers=client.creds)
+    assert response.status_code == 200
+    assert '/approva"' in response.text
+    assert "/aggiungi\"" in response.text

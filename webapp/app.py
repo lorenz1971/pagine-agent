@@ -234,9 +234,10 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return Response(content=media_for(page).download(file_id), media_type=allowed[file_id])
 
     @app.get("/p/{tag}", response_class=HTMLResponse)
-    def day_view(tag: str, giorno: int = 0, mostra: int = 0, _=Depends(require_auth)):
+    def day_view(tag: str, request: Request, giorno: int = 0, mostra: int = 0, _=Depends(require_auth)):
         page = page_or_404(tag)
         day = giorno or today()
+        can_write = getattr(request.state, "role", "admin") != "guest"
         header, rows, sha_md5 = load_registry(page)
         state, _sha = state_store.load(tag)
         occ = occurrences(rows)
@@ -262,6 +263,30 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             approved = row.approved
             toggle = "no" if approved else APPROVED
             label = "Revoca" if approved else "Approva"
+            anteprima = (f'<a href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">'
+                         f'anteprima</a>')
+            if can_write:
+                azioni = (
+                    f'<form method="post" action="/p/{h(tag)}/approva">'
+                    f'<input type="hidden" name="index" value="{row.index}">'
+                    f'<input type="hidden" name="giorno" value="{day}">'
+                    f'<input type="hidden" name="valore" value="{toggle}">'
+                    f'<button>{label}</button></form>'
+                    f'<a href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a> · '
+                    + anteprima +
+                    f'<form method="post" action="/p/{h(tag)}/stato">'
+                    f'<input type="hidden" name="key" value="{h(key)}">'
+                    f'<input type="hidden" name="giorno" value="{day}">'
+                    f'<button name="azione" value="riprova">riprova</button>'
+                    f'<button name="azione" value="salta">salta</button>'
+                    f'<button name="azione" value="pubblicato">segna pubblicato</button>'
+                    f'<input name="post_id" placeholder="post_id" size="12"></form>'
+                    f'<form method="post" action="/p/{h(tag)}/riga/{row.index}/elimina" '
+                    f'onsubmit="return confirm(\'Eliminare questa riga?\')">'
+                    f'<input type="hidden" name="giorno" value="{day}">'
+                    f'<button>elimina</button></form>')
+            else:
+                azioni = anteprima
             body.append(
                 f"<tr><td>{h(row.get('ORA'))}</td><td>{h(row.kind)}</td>"
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
@@ -270,26 +295,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f"<td>{'sì' if approved else 'no'}</td>"
                 f"<td>{h(esito)}<br><small>{h(detail)}</small></td>"
                 f"<td>{post_link(entry)}</td>"
-                f'<td class="azioni">'
-                f'<form method="post" action="/p/{h(tag)}/approva">'
-                f'<input type="hidden" name="index" value="{row.index}">'
-                f'<input type="hidden" name="giorno" value="{day}">'
-                f'<input type="hidden" name="valore" value="{toggle}">'
-                f'<button>{label}</button></form>'
-                f'<a href="/p/{h(tag)}/riga/{row.index}?giorno={day}">modifica</a> · '
-                f'<a href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">anteprima</a>'
-                f'<form method="post" action="/p/{h(tag)}/stato">'
-                f'<input type="hidden" name="key" value="{h(key)}">'
-                f'<input type="hidden" name="giorno" value="{day}">'
-                f'<button name="azione" value="riprova">riprova</button>'
-                f'<button name="azione" value="salta">salta</button>'
-                f'<button name="azione" value="pubblicato">segna pubblicato</button>'
-                f'<input name="post_id" placeholder="post_id" size="12"></form>'
-                f'<form method="post" action="/p/{h(tag)}/riga/{row.index}/elimina" '
-                f'onsubmit="return confirm(\'Eliminare questa riga?\')">'
-                f'<input type="hidden" name="giorno" value="{day}">'
-                f'<button>elimina</button></form>'
-                f"</td></tr>")
+                f'<td class="azioni">{azioni}</td></tr>')
         body.append("</table>")
         target = next((r for r in day_rows if r.index == mostra), None)
         if target is None:
@@ -302,7 +308,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             info, reason = media_info(tag, target, occ, listing)
             viewer = (f'<h3>Riga {target.index} · {h(target.kind)} · {h(target.media or "(auto)")}</h3>'
                       + viewer_html(info, reason))
-            if target.kind in UPLOAD_FOLDERS:
+            if can_write and target.kind in UPLOAD_FOLDERS:
                 accept = ",".join(UPLOAD_FOLDERS[target.kind][1])
                 viewer += (f'<form method="post" action="/p/{h(tag)}/riga/{target.index}/media" '
                            f'enctype="multipart/form-data" style="margin-top:16px">'
@@ -310,7 +316,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                            f'<input type="file" name="file" accept="{accept}" required> '
                            f'<button>Carica e collega</button><br><small class="mut">'
                            f'max 15 MB · il nome del file viene scelto dal sistema</small></form>')
-        body.append('<div class="split"><div>' + new_row_form(tag, day) + '</div>'
+        add_form = new_row_form(tag, day) if can_write else ""
+        body.append('<div class="split"><div>' + add_form + '</div>'
                     f'<div class="viewer" id="anteprima">{viewer}</div></div>')
         return page_html(tag, "".join(body), theme=tag)
 
