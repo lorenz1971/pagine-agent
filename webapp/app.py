@@ -168,12 +168,15 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
 
     @app.get("/", response_class=HTMLResponse)
     def home(_=Depends(require_auth)):
-        items = "".join(
-            f'<li><a href="/p/{h(p["tag"])}">{h(p["tag"])}</a> &middot; giorno {today()} '
-            f'&middot; <a href="/calendario?tag={h(p["tag"])}">calendario</a></li>'
+        bands = "".join(
+            f'<section class="band">'
+            f'<a class="band-link" href="/p/{h(p["tag"])}">{h(p.get("nome", p["tag"]))}</a>'
+            + (f'<img class="band-img" src="{h(p["home_image"])}" alt="{h(p.get("nome", p["tag"]))}">'
+               if p.get("home_image") else '<div class="band-img band-empty"></div>')
+            + '</section>'
             for p in pages)
         logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
-        return page_html("Pagine", f"<h1>Pagine</h1><ul>{items}</ul>{logout}")
+        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="bands">{bands}</div>{logout}')
 
     @app.get("/calendario", response_class=HTMLResponse)
     def calendar_view(tag: str = "", _=Depends(require_auth)):
@@ -521,6 +524,15 @@ td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:bor
 @media (max-width:700px){.split{flex-direction:column;gap:16px;}td.azioni{min-width:0;}table{font-size:13px;}td{word-break:break-word;}.viewer{min-height:0;order:-1;}}
 .viewer{padding:12px;border:1px solid var(--line);min-height:360px;background:var(--mist);text-align:center;}
 .mut{color:var(--muted);font-style:italic;}
+'''
+
+HOME_CSS = '''.bands{display:flex;flex-direction:column;gap:18px;max-width:900px;margin:0 auto;}
+.band{display:flex;flex-direction:column;}
+.band-link{display:flex;align-items:center;justify-content:center;height:110px;background:#f4f1ea;color:#222;text-decoration:none;font-size:22px;letter-spacing:.08em;text-transform:uppercase;border-top:1px solid #8a7a55;border-bottom:1px solid #8a7a55;}
+.band-link:hover{background:#ebe5d6;}
+.band-img{display:block;width:100%;height:220px;object-fit:cover;background:#ddd;}
+.band-empty{background:linear-gradient(135deg,#c9c0ab,#8a8170);}
+@media (max-width:700px){.band-link{height:80px;font-size:17px;}.band-img{height:150px;}}
 '''
 
 BASE_CSS = '''body{font-family:system-ui,sans-serif;margin:1rem;}

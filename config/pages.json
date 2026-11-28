@@ -10,7 +10,9 @@
       "registry_file": "reg2026.csv",
       "drive_folder_id": "1mjR6g7poVRDzTMLtcObzQDRMwGPbFTXb",
       "token_env": "FB_TOKEN_SDS",
-      "ai_label": false
+      "ai_label": false,
+      "nome": "Sangue delle Stelle",
+      "home_image": ""
     },
     {
       "tag": "CdL",
@@ -19,7 +21,9 @@
       "drive_folder_id": "1dOX9vC3fn7EGvfoEIQKLw9HkMjnBUnkQ",
       "token_env": "FB_TOKEN_CDL",
       "ai_label": false,
-      "instagram_account_id": "17841407308300181"
+      "instagram_account_id": "17841407308300181",
+      "nome": "Cronache da Landwar",
+      "home_image": ""
     },
     {
       "tag": "PdP",
@@ -27,7 +31,9 @@
       "registry_file": "reg2026.csv",
       "drive_folder_id": "1BlTBzAxNIintZd1C3BVeiyh-S2TOrT3S",
       "token_env": "FB_TOKEN_PROVA",
-      "ai_label": false
+      "ai_label": false,
+      "nome": "Pagina di prova",
+      "home_image": ""
     }
   ]
 }

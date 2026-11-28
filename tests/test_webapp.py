@@ -446,3 +446,11 @@ def test_admin_day_page_has_write_controls(client):
     assert response.status_code == 200
     assert '/approva"' in response.text
     assert "/aggiungi\"" in response.text
+
+
+def test_home_shows_one_band_per_page(client):
+    response = client.get("/", headers=client.creds)
+    assert response.status_code == 200
+    assert response.text.count('class="band"') == 1
+    assert 'class="band-link" href="/p/SdS"' in response.text
+    assert "band-empty" in response.text
