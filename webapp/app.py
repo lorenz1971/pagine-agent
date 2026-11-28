@@ -222,7 +222,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 body.append(f'<td class="{cls}"><a href="/p/{h(tag)}?giorno={day}">'
                             f'{real.day}<br><small>{count}</small></a></td>')
             body.append("</tr></table>")
-        return page_html(f"Calendario {tag}", "".join(body), landwar=tag == "CdL")
+        return page_html(f"Calendario {tag}", "".join(body), theme=tag)
 
     @app.get("/p/{tag}/file/{file_id}")
     def media_file(tag: str, file_id: str, _=Depends(require_auth)):
@@ -312,7 +312,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                            f'max 15 MB · il nome del file viene scelto dal sistema</small></form>')
         body.append('<div class="split"><div>' + new_row_form(tag, day) + '</div>'
                     f'<div class="viewer" id="anteprima">{viewer}</div></div>')
-        return page_html(tag, "".join(body), landwar=tag == "CdL")
+        return page_html(tag, "".join(body), theme=tag)
 
     @app.post("/p/{tag}/approva")
     def approve(tag: str, index: int = Form(...), valore: str = Form(...),
@@ -347,7 +347,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<form method="post" action="/p/{h(tag)}/riga/{index}">'
                 f'<input type="hidden" name="giorno" value="{day}">'
                 + "".join(inputs) + '<button>Salva</button></form>')
-        return page_html(f"{tag} riga {index}", form, landwar=tag == "CdL")
+        return page_html(f"{tag} riga {index}", form, theme=tag)
 
     @app.post("/p/{tag}/riga/{index}")
     def edit_save(tag: str, index: int, giorno: int = Form(...),
@@ -536,10 +536,66 @@ td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:bor
 .viewer{padding:12px;border:1px solid #ccc;min-height:360px;background:#fafafa;text-align:center;}'''
 
 
-def page_markup(title, body, landwar=False):
-    """Il tema Landwar vale solo per la pagina CdL; le altre pagine restano base."""
-    css = LANDWAR_CSS if landwar else BASE_CSS
-    suffix = ' · Registro di Landwar' if landwar else ' · pagine-agent'
+SCIFI_PALETTE = dict(
+    bg="#0a0d12", bg_grad="radial-gradient(ellipse at top,#111a24 0%,#0a0d12 70%)",
+    panel="#121922", ink="#c4ced9", muted="#6b7b8c", line="#24313f", accent="#9fb4c7",
+    hover="#ffffff", ok="#173a31", fail="#4a1620", appr="#1d2a3d", field="#17212c",
+    th="#17212c", viewer="#0f151c", h1line="#c8283c", orn="",
+    font="Consolas,'Courier New',monospace", ls=".08em")
+
+HORROR_PALETTE = dict(
+    bg="#07060d", bg_grad="radial-gradient(ellipse at 50% 0%,#1a1430 0%,#07060d 70%)",
+    panel="#0e0c1a", ink="#cfc6e6", muted="#7a6f9c", line="#2d2650", accent="#9d86d6",
+    hover="#e0d4ff", ok="#1c3a33", fail="#3b1024", appr="#2a2150", field="#17142a",
+    th="#15122a", viewer="#0b0917", h1line="#2d2650", orn="\\25C6  ",
+    font="'Palatino Linotype',Palatino,'Book Antiqua',serif", ls=".2em")
+
+THEME_TEMPLATE = """
+:root{--bg:@bg@;--panel:@panel@;--ink:@ink@;--muted:@muted@;--line:@line@;--accent:@accent@;--hover:@hover@;}
+body{font-family:@font@;margin:0;padding:1.2rem;background:@bg_grad@;color:var(--ink);min-height:100vh;}
+h1,h2,h3{font-weight:normal;letter-spacing:@ls@;color:var(--accent);text-transform:uppercase;}
+h1{border-bottom:1px solid @h1line@;padding-bottom:.3rem;}
+h1::before{content:"@orn@";color:var(--accent);}
+a{color:var(--accent);} a:hover{color:var(--hover);}
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--panel);}
+td,th{border:1px solid var(--line);padding:4px;vertical-align:top;color:var(--ink);}
+th{color:var(--accent);background:@th@;}
+button,input,select,textarea{font-family:inherit;background:@field@;color:var(--ink);border:1px solid var(--line);border-radius:2px;}
+button{cursor:pointer;padding:3px 8px;} button:hover{border-color:var(--accent);color:var(--accent);}
+table.cal{table-layout:fixed;}
+table.cal td{height:60px;text-align:center;border:1px solid var(--line);}
+table.cal td a{display:block;color:inherit;text-decoration:none;height:100%;}
+.cal-ok{background:@ok@;} .cal-fail{background:@fail@;}
+.cal-appr{background:@appr@;} .cal-plan,.cal-empty{background:var(--panel);}
+.today{outline:2px solid var(--accent);}
+.split{display:flex;gap:48px;align-items:flex-start;margin-top:20px;}
+td.azioni{min-width:190px;}
+td.azioni form{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px;}
+td.azioni button{text-align:left;width:100%;}
+td.azioni input[type=text],td.azioni input:not([type]){width:100%;box-sizing:border-box;}
+.split>div{flex:1;min-width:0;}
+.viewer{padding:12px;border:1px solid var(--line);min-height:360px;background:@viewer@;text-align:center;}
+.mut{color:var(--muted);font-style:italic;}
+@media (max-width:700px){.split{flex-direction:column;gap:16px;}td.azioni{min-width:0;}table{font-size:13px;}td{word-break:break-word;}.viewer{min-height:0;order:-1;}}
+"""
+
+
+def theme_css(palette):
+    css = THEME_TEMPLATE
+    for key, value in palette.items():
+        css = css.replace("@" + key + "@", value)
+    return css
+
+
+THEME_CSS = {"CdL": LANDWAR_CSS, "SdS": theme_css(SCIFI_PALETTE), "PdP": theme_css(HORROR_PALETTE)}
+THEME_SUFFIX = {"CdL": " · Registro di Landwar", "SdS": " · Sangue delle Stelle",
+                "PdP": " · Pagina di prova"}
+
+
+def page_markup(title, body, theme=None):
+    """Ogni opera ha il suo tema; home e pagine senza tema usano lo stile base."""
+    css = THEME_CSS.get(theme, BASE_CSS)
+    suffix = THEME_SUFFIX.get(theme, " · pagine-agent")
     return f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)}{suffix}</title>
@@ -594,8 +650,8 @@ def login_markup(next_url, error=""):
             f'<button>Entra</button></form>')
 
 
-def page_html(title, body, landwar=False):
-    return HTMLResponse(page_markup(title, body, landwar=landwar))
+def page_html(title, body, theme=None):
+    return HTMLResponse(page_markup(title, body, theme=theme))
 
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
