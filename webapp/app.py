@@ -210,9 +210,14 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         header, rows, sha_md5 = load_registry(page)
         state, _sha = state_store.load(tag)
         occ = occurrences(rows)
-        body = [f'<h1>{h(tag)} &middot; giorno {day}</h1>',
+        body = [f'<p><a href="/">&#8962; Home</a></p>',
+                f'<h1>{h(tag)} &middot; giorno {day}</h1>',
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
+                f'<form method="get" action="/p/{h(tag)}">'
+                f'<label>Vai al giorno (1-366) <input type="number" name="giorno" min="1" max="366" '
+                f'value="{day}" required></label> '
+                f'<button type="submit">Vai</button></form>',
                 '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th><th>Testo</th>'
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th><th>Azioni</th></tr>']
         listing = media_listing(page)
