@@ -496,3 +496,10 @@ def test_day_view_jumps_to_monday_of_chosen_week(client):
     assert response.status_code == 200
     assert "giorno 327" in response.text
     assert client.get("/p/SdS?settimana=60", headers=client.creds).status_code == 400
+
+
+def test_calendar_shows_iso_week_number_on_each_row(client):
+    response = client.get("/calendario?tag=SdS", headers=client.creds)
+    assert response.status_code == 200
+    assert '<th class="wk">1</th>' in response.text
+    assert '<th class="wk">49</th>' in response.text

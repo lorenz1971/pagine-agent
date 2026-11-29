@@ -242,16 +242,18 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         body = [f'<p>{nav}</p>', f'<h2>{h(tag)} · {year}</h2>', legend]
         for month in range(1, 13):
             body.append(f"<h3>{MESI[month - 1]} {year}</h3>")
-            body.append('<table class="cal"><tr>' +
+            body.append('<table class="cal"><tr><th>Sett.</th>' +
                         "".join(f"<th>{g}</th>" for g in GIORNI) + "</tr><tr>")
             month_first = date(year, month, 1)
+            first_monday = month_first - timedelta(days=month_first.weekday())
+            body.append(f'<th class="wk">{first_monday.isocalendar()[1]}</th>')
             body.append("<td></td>" * month_first.weekday())
             for offset in range(days_in_year):
                 real = first + timedelta(days=offset)
                 if real.month != month:
                     continue
                 if real.weekday() == 0 and real.day != 1:
-                    body.append("</tr><tr>")
+                    body.append(f'</tr><tr><th class="wk">{real.isocalendar()[1]}</th>')
                 day = offset + 1
                 items = per_day.get(day, [])
                 cls = _calendar_class(items)
@@ -290,7 +292,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         state, _sha = state_store.load(tag)
         occ = occurrences(rows)
         body = [f'<p><a href="/">&#8962; Home</a></p>',
-                f'<h1>{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;">calendario</a></h1>',
+                f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a></h1>',
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
                 f'<form method="get" action="/p/{h(tag)}">'
