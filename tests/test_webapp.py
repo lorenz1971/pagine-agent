@@ -482,3 +482,17 @@ def test_home_images_are_served_locally(client):
         r = client.get(f"/static/home/{name}")
         assert r.status_code == 200
         assert r.headers["content-type"] == "image/jpeg"
+
+
+def test_day_view_links_to_calendar_next_to_title(client):
+    response = client.get("/p/SdS?giorno=330", headers=client.creds)
+    assert response.status_code == 200
+    assert '/calendario?tag=SdS"' in response.text
+    assert 'calendario</a></h1>' in response.text
+
+
+def test_day_view_jumps_to_monday_of_chosen_week(client):
+    response = client.get("/p/SdS?settimana=48", headers=client.creds)
+    assert response.status_code == 200
+    assert "giorno 327" in response.text
+    assert client.get("/p/SdS?settimana=60", headers=client.creds).status_code == 400

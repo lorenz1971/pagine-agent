@@ -273,20 +273,33 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return Response(content=media_for(page).download(file_id), media_type=allowed[file_id])
 
     @app.get("/p/{tag}", response_class=HTMLResponse)
-    def day_view(tag: str, request: Request, giorno: int = 0, mostra: int = 0, _=Depends(require_auth)):
+    def day_view(tag: str, request: Request, giorno: int = 0, mostra: int = 0, settimana: int = 0,
+                 _=Depends(require_auth)):
         page = page_or_404(tag)
+        if settimana and not giorno:
+            if not 1 <= settimana <= 53:
+                raise HTTPException(status_code=400, detail="Settimana deve essere tra 1 e 53")
+            try:
+                monday = date.fromisocalendar(calendar_year, settimana, 1)
+                giorno = monday.timetuple().tm_yday if monday.year == calendar_year else 1
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Settimana non valida per l'anno")
         day = giorno or today()
         can_write = getattr(request.state, "role", "admin") != "guest"
         header, rows, sha_md5 = load_registry(page)
         state, _sha = state_store.load(tag)
         occ = occurrences(rows)
         body = [f'<p><a href="/">&#8962; Home</a></p>',
-                f'<h1>{h(tag)} &middot; giorno {day}</h1>',
+                f'<h1>{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;">calendario</a></h1>',
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
                 f'<form method="get" action="/p/{h(tag)}">'
                 f'<label>Vai al giorno (1-366) <input type="number" name="giorno" min="1" max="366" '
                 f'value="{day}" required></label> '
+                f'<button type="submit">Vai</button></form> '
+                f'<form method="get" action="/p/{h(tag)}">'
+                f'<label>Vai alla settimana (1-53) <input type="number" name="settimana" min="1" max="53" '
+                f'required></label> '
                 f'<button type="submit">Vai</button></form>',
                 TESTO_CSS_TAG + '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th>'
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th></tr>']
