@@ -295,6 +295,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a></h1>',
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
+                '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:24px;">'
                 f'<form method="get" action="/p/{h(tag)}">'
                 f'<label>Vai al giorno (1-366) <input type="number" name="giorno" min="1" max="366" '
                 f'value="{day}" required></label> '
@@ -302,7 +303,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'<form method="get" action="/p/{h(tag)}">'
                 f'<label>Vai alla settimana (1-53) <input type="number" name="settimana" min="1" max="53" '
                 f'required></label> '
-                f'<button type="submit">Vai</button></form>',
+                f'<button type="submit">Vai</button></form></div>',
                 TESTO_CSS_TAG + '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th>'
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th></tr>']
         table_at = len(body) - 1
