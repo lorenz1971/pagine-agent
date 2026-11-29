@@ -27,13 +27,13 @@
       "home_image": "/static/home/cdl.jpg"
     },
     {
-      "tag": "PdP",
+      "tag": "RdP",
       "page_id": "61594977069107",
       "registry_file": "reg2026.csv",
       "drive_folder_id": "1BlTBzAxNIintZd1C3BVeiyh-S2TOrT3S",
       "token_env": "FB_TOKEN_PROVA",
       "ai_label": false,
-      "nome": "Pagina di prova",
+      "nome": "Racconti dal Profondo",
       "home_image": "/static/home/pdp.jpg"
     }
   ]

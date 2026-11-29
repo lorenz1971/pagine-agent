@@ -699,9 +699,9 @@ def theme_css(palette):
     return css
 
 
-THEME_CSS = {"CdL": LANDWAR_CSS, "SdS": theme_css(SCIFI_PALETTE), "PdP": theme_css(HORROR_PALETTE)}
+THEME_CSS = {"CdL": LANDWAR_CSS, "SdS": theme_css(SCIFI_PALETTE), "RdP": theme_css(HORROR_PALETTE)}
 THEME_SUFFIX = {"CdL": " · Registro di Landwar", "SdS": " · Sangue delle Stelle",
-                "PdP": " · Pagina di prova"}
+                "RdP": " · Racconti dal Profondo"}
 
 
 def page_markup(title, body, theme=None):
