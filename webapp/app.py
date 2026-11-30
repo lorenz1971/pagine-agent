@@ -239,7 +239,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
         legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
                   'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
-        body = [f'<p>{nav}</p>', f'<h2>{h(tag)} · {year}</h2>', legend]
+        body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav}</p>', f'<h2>{h(tag)} · {year}</h2>', legend]
         for month in range(1, 13):
             body.append(f"<h3>{MESI[month - 1]} {year}</h3>")
             body.append('<table class="cal"><tr><th>Sett.</th>' +
