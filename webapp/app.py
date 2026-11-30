@@ -98,7 +98,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
 
     @app.get("/login", response_class=HTMLResponse)
     def login_form(next: str = "/", error: str = ""):
-        return page_html("Accesso", login_markup(next, error))
+        return page_html("Accesso", login_markup(next, error), music=False)
 
     @app.post("/login")
     def login_submit(username: str = Form(...), password: str = Form(...),
@@ -108,7 +108,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         elif guest_ok(username, password):
             role = "guest"
         else:
-            return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati.")),
+            return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati."), music=False),
                                 status_code=401)
         days = 30 if remember else None
         lifetime = 30 * 24 * 3600 if remember else 12 * 3600
@@ -705,8 +705,17 @@ THEME_SUFFIX = {"CdL": " · Registro di Landwar", "SdS": " · Sangue delle Stell
                 "RdP": " · Racconti dal Profondo"}
 
 
-MUSIC_BAR = """<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:8px 12px;font-size:13px">
-<audio id="bgm" src="/static/music/home_page.mp3" loop preload="none"></audio>
+MUSIC_TRACKS = {"CdL": "/static/music/cdl.mp3", "SdS": "/static/music/sds.mp3", "RdP": "/static/music/rdp.mp3"}
+MUSIC_HOME = "/static/music/home_page.mp3"
+
+
+def music_bar(theme):
+    src = MUSIC_TRACKS.get(theme, MUSIC_HOME)
+    return MUSIC_BAR_TEMPLATE.replace("__SRC__", src)
+
+
+MUSIC_BAR_TEMPLATE = """<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:8px 12px;font-size:13px">
+<audio id="bgm" src="__SRC__" loop preload="none"></audio>
 <button id="bgm-play" type="button" aria-label="Riproduci musica" style="width:34px;height:34px;border-radius:50%;cursor:pointer">&#9654;</button>
 <input id="bgm-vol" type="range" min="0" max="100" value="60" aria-label="Volume musica" style="width:90px">
 </div>
@@ -726,14 +735,14 @@ MUSIC_BAR = """<div style="display:flex;justify-content:flex-end;align-items:cen
 </script>"""
 
 
-def page_markup(title, body, theme=None):
+def page_markup(title, body, theme=None, music=True):
     """Ogni opera ha il suo tema; home e pagine senza tema usano lo stile base."""
     css = THEME_CSS.get(theme, BASE_CSS)
     suffix = THEME_SUFFIX.get(theme, " · pagine-agent")
     return f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)}{suffix}</title>
-<style>{css}</style></head><body>{MUSIC_BAR}{body}</body></html>"""
+<style>{css}</style></head><body>{music_bar(theme) if music else ""}{body}</body></html>"""
 
 
 def post_link(entry):
@@ -784,8 +793,8 @@ def login_markup(next_url, error=""):
             f'<button>Entra</button></form>')
 
 
-def page_html(title, body, theme=None):
-    return HTMLResponse(page_markup(title, body, theme=theme))
+def page_html(title, body, theme=None, music=True):
+    return HTMLResponse(page_markup(title, body, theme=theme, music=music))
 
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
