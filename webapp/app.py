@@ -705,6 +705,27 @@ THEME_SUFFIX = {"CdL": " · Registro di Landwar", "SdS": " · Sangue delle Stell
                 "RdP": " · Racconti dal Profondo"}
 
 
+MUSIC_BAR = """<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:8px 12px;font-size:13px">
+<audio id="bgm" src="/static/music/home_page.mp3" loop preload="none"></audio>
+<button id="bgm-play" type="button" aria-label="Riproduci musica" style="width:34px;height:34px;border-radius:50%;cursor:pointer">&#9654;</button>
+<input id="bgm-vol" type="range" min="0" max="100" value="60" aria-label="Volume musica" style="width:90px">
+</div>
+<script>
+(function(){
+  var a=document.getElementById('bgm'), b=document.getElementById('bgm-play'), v=document.getElementById('bgm-vol');
+  var saved=null; try{ saved=localStorage.getItem('bgm-volume'); }catch(e){}
+  if(saved!==null){ v.value=saved; }
+  a.volume=v.value/100;
+  v.addEventListener('input',function(){ a.volume=v.value/100; try{ localStorage.setItem('bgm-volume',v.value); }catch(e){} });
+  b.addEventListener('click',function(){
+    if(a.paused){ a.play(); } else { a.pause(); }
+  });
+  a.addEventListener('play',function(){ b.innerHTML='&#10074;&#10074;'; b.setAttribute('aria-label','Pausa musica'); });
+  a.addEventListener('pause',function(){ b.innerHTML='&#9654;'; b.setAttribute('aria-label','Riproduci musica'); });
+})();
+</script>"""
+
+
 def page_markup(title, body, theme=None):
     """Ogni opera ha il suo tema; home e pagine senza tema usano lo stile base."""
     css = THEME_CSS.get(theme, BASE_CSS)
@@ -712,7 +733,7 @@ def page_markup(title, body, theme=None):
     return f"""<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)}{suffix}</title>
-<style>{css}</style></head><body>{body}</body></html>"""
+<style>{css}</style></head><body>{MUSIC_BAR}{body}</body></html>"""
 
 
 def post_link(entry):
