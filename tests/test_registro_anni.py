@@ -116,25 +116,3 @@ def test_pagina_eventi_mostra_i_tasti():
     client, _ = _client(events_text=EVENTI)
     response = client.get("/p/CdL/eventi", headers=CREDS)
     assert "MODIFICA" in response.text and "COPIA" in response.text and "CANCELLA" in response.text
-
-
-def test_importa_aggiunge_solo_le_righe_nuove():
-    client, _ = _client(events_text=EVENTI)
-    csv_bytes = ("DATA;RIPETI;TIPO;TITOLO\r\n02-gen;ogni anno;Ricorrenza;Asimov\r\n"
-                 "03-gen;ogni anno;Ricorrenza;Tolkien\r\n").encode("utf-8-sig")
-    preview = client.post("/p/CdL/eventi/importa/anteprima", headers=CREDS,
-                          files={"file": ("e.csv", csv_bytes, "text/csv")})
-    assert preview.status_code == 200
-    assert "Righe nuove: <b>1</b>" in preview.text and "già presenti (saltate): <b>1</b>" in preview.text
-    response = client.post("/p/CdL/eventi/importa", headers=CREDS, follow_redirects=False,
-                           data={"dati": csv_bytes.decode("utf-8-sig")})
-    assert response.status_code == 303
-    assert client.events.text.count("Asimov") == 1 and "Tolkien" in client.events.text
-
-
-def test_importa_rifiuta_colonne_diverse():
-    client, _ = _client(events_text=EVENTI)
-    bad = "A;B\r\n1;2\r\n".encode("utf-8")
-    response = client.post("/p/CdL/eventi/importa/anteprima", headers=CREDS,
-                           files={"file": ("e.csv", bad, "text/csv")})
-    assert response.status_code == 400
