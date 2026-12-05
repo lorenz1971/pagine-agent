@@ -488,7 +488,8 @@ def test_day_view_links_to_calendar_next_to_title(client):
     response = client.get("/p/SdS?giorno=330", headers=client.creds)
     assert response.status_code == 200
     assert '/calendario?tag=SdS"' in response.text
-    assert 'calendario</a></h1>' in response.text
+    assert 'calendario</a> <a href="/p/SdS/eventi"' in response.text
+    assert 'registro eventi</a></h1>' in response.text
 
 
 def test_day_view_jumps_to_monday_of_chosen_week(client):

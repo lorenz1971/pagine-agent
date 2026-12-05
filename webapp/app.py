@@ -373,7 +373,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         anno_field = "" if is_active else f'<input type="hidden" name="anno" value="{year}">'
         occ = occurrences(rows)
         body = [f'<p><a href="/">&#8962; Home</a></p>',
-                f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}{anno}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a></h1>',
+                f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}{anno}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a> <a href="/p/{h(tag)}/eventi" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">registro eventi</a></h1>',
                 f'<p><a href="/p/{h(tag)}?giorno={day - 1}{anno}">&larr; giorno prec.</a> | '
                 f'<a href="/p/{h(tag)}?giorno={day + 1}{anno}">giorno succ. &rarr;</a></p>',
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:24px;">'
@@ -389,7 +389,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th></tr>']
         body.insert(2, read_only_banner(page, year) + year_selector(
             page, year, f"/p/{tag}", hidden=f'<input type="hidden" name="giorno" value="{day}">') +
-            f'<p><a href="/p/{h(tag)}/eventi">registro eventi</a></p>')
+            '')
         table_at = len(body) - 1
         listing = media_listing(page)
         day_rows = [r for r in rows if r.day == day and r.kind]
