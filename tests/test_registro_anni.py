@@ -128,3 +128,25 @@ def test_esporta_anteprima_non_scrive_e_salta_i_passati():
     assert "Dick" in response.text and "GIORNO 350" in response.text
     assert "data non riconosciuta o di altro anno" in response.text  # anno diverso: segnalato, non esportato
     assert client.events.text == before  # nessuna scrittura
+
+
+EVENTI_TESTO = ("DATA;RIPETI;TIPO;TITOLO;OPERA;LINK;NOTE;TESTO\r\n"
+                "16-dic;ogni anno;Ricorrenza;Nascita di Dick;;;genere: sci-fi;Presentazione di prova.\r\n")
+
+
+def test_esporta_conferma_scrive_una_volta_sola():
+    # Dipende dalla data di oggi: 16/12/2026 deve essere ancora futuro.
+    client, files = _client(events_text=EVENTI_TESTO)
+    response = client.post("/p/CdL/eventi/esporta", headers=CREDS, follow_redirects=False)
+    assert response.status_code == 303
+    testo = files["reg2026.csv"].text
+    riga = [r for r in testo.split("\r\n") if r.startswith("350;")]
+    assert len(riga) == 1
+    campi = riga[0].split(";")
+    header = testo.split("\r\n")[0].split(";")
+    dati = dict(zip(header, campi))
+    assert dati["NOME_GIORNO"] == "Mercoledì" and dati["ARGOMENTO"] == "Ricorrenza: Nascita di Dick"
+    assert dati["TIPO"] == "Post" and dati["TESTO"] == "Presentazione di prova." and dati["APPROVATO"] == ""
+    assert dati["ORA"] and "08:00" <= dati["ORA"] <= "20:00"
+    client.post("/p/CdL/eventi/esporta", headers=CREDS, follow_redirects=False)
+    assert files["reg2026.csv"].text.count("Nascita di Dick") == 1  # confronto: nessun duplicato

@@ -391,33 +391,149 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         except ValueError:
             return None
 
-    @app.get("/p/{tag}/eventi/esporta", response_class=HTMLResponse)
-    def events_export_preview(tag: str, _=Depends(require_write)):
-        """Anteprima: quali eventi finirebbero nel registro dell'anno attivo. Non scrive nulla."""
-        page = page_or_404(tag)
-        header, rows, _md5 = events_grid(page)
-        year = active_year(page)
-        today_day = datetime.now(tz).date()
-        cells = []
+    GIORNI_IT = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]
+
+    def hhmm(value):
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", (value or "").strip())
+        return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+    def free_time(taken):
+        """Primo orario tra 08:00 e 20:00, minuti irregolari, almeno 4 ore da quelli presi."""
+        for minute in sorted(range(480, 1201), key=lambda m: abs(m - 1110)):
+            if minute % 60 in (0, 30):
+                continue
+            if all(abs(minute - t) >= 240 for t in taken):
+                return f"{minute // 60:02d}:{minute % 60:02d}"
+        return None
+
+    def build_export(page, header, rows, ev_header, ev_rows, year, today_day):
+        """Confronta gli eventi con il registro e prepara le righe nuove. Non scrive nulla."""
+        idx = {name: i for i, name in enumerate(header)}
+        width = len(header)
+        sigle = set(page.get("sigle", []))
+        existing = {(r[idx["GIORNO"]], r[idx["ARGOMENTO"]]) for r in rows}
+        taken = {}
         for r in rows:
-            data = dict(zip(header, r))
+            if r[idx["TIPO"]].strip():
+                taken.setdefault(r[idx["GIORNO"]], []).append(hhmm(r[idx["ORA"]]))
+        hashtags = {}
+        for r in rows:
+            if r[idx["HASHTAGS"]].strip():
+                hashtags.setdefault(r[idx["GIORNO"]], r[idx["HASHTAGS"]])
+        report, new_rows = [], []
+        for ev in ev_rows:
+            data = dict(zip(ev_header, ev + [""] * len(ev_header)))
             when = event_date(data.get("DATA", ""), year)
             titolo = data.get("TITOLO", "")
             if when is None:
-                cells.append(("", titolo, "data non riconosciuta o di altro anno"))
-            elif when < today_day:
+                report.append(("", titolo, "data non riconosciuta o di altro anno"))
                 continue
-            else:
-                cells.append((f"{when.day:02d}/{when.month:02d}/{when.year} (GIORNO {when.timetuple().tm_yday})",
-                              titolo, "da esportare"))
-        table = "".join(f"<tr><td>{h(a)}</td><td>{h(b)}</td><td>{h(c)}</td></tr>" for a, b, c in cells)
+            if when < today_day:
+                continue
+            giorno = str(when.timetuple().tm_yday)
+            when_txt = f"{when.day:02d}/{when.month:02d}/{when.year} (GIORNO {giorno})"
+            if not data.get("TESTO", "").strip():
+                report.append((when_txt, titolo, "senza TESTO: non esportato"))
+                continue
+            argomento = f"{data.get('TIPO', '')}: {titolo}"
+            if (giorno, argomento) in existing:
+                report.append((when_txt, titolo, "già presente nel registro"))
+                continue
+            day_taken = taken.setdefault(giorno, [])
+            if len([t for t in day_taken if t is not None]) >= 3:
+                report.append((when_txt, titolo, "giorno pieno (3 post)"))
+                continue
+            ora = free_time([t for t in day_taken if t is not None])
+            if ora is None:
+                report.append((when_txt, titolo, "nessun orario libero"))
+                continue
+            row = [""] * width
+            row[idx["GIORNO"]] = giorno
+            row[idx["NOME_GIORNO"]] = GIORNI_IT[when.weekday()]
+            row[idx["ARGOMENTO"]] = argomento
+            opera = data.get("OPERA", "").strip()
+            row[idx["ROMANZO"]] = opera if opera in sigle else ""
+            row[idx["TIPO"]] = "Post"
+            row[idx["TESTO"]] = data.get("TESTO", "").strip()
+            row[idx["HASHTAGS"]] = hashtags.get(giorno, "")
+            row[idx["ORA"]] = ora
+            row[idx["PIATTAFORME"]] = "facebook"
+            row[idx["LINK NEL PRIMO COMMENTO"]] = data.get("LINK", "").strip()
+            day_taken.append(hhmm(ora))
+            existing.add((giorno, argomento))
+            new_rows.append(row)
+            report.append((when_txt, titolo, f"da esportare, ore {ora}"))
+        return report, new_rows
+
+    def insert_by_day(rows, idx, new_rows):
+        for row in new_rows:
+            giorno = int(row[idx["GIORNO"]])
+            pos = len(rows)
+            for i, r in enumerate(rows):
+                if int(r[idx["GIORNO"]]) > giorno:
+                    pos = i
+                    break
+            rows.insert(pos, row)
+        return rows
+
+    def registry_grid(page):
+        """Registro dell'anno attivo come griglia di liste (per scriverlo senza perdere campi)."""
+        try:
+            text, md5 = registry_for(page).load()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        grid = list(csv.reader(io.StringIO(text, newline=""), delimiter=";"))
+        header = [c.strip() for c in grid[0]] if grid else []
+        width = len(header)
+        rows = [(list(r) + [""] * width)[:width] for r in grid[1:] if any(c.strip() for c in r)]
+        return header, rows, md5
+
+    def export_inputs(page):
+        header, rows, md5 = registry_grid(page)
+        ev_header, ev_rows, _ev_md5 = events_grid(page)
+        return header, rows, md5, ev_header, ev_rows
+
+    @app.get("/p/{tag}/eventi/esporta", response_class=HTMLResponse)
+    def events_export_preview(tag: str, _=Depends(require_write)):
+        """Anteprima dell'esportazione nel registro dell'anno attivo. Non scrive nulla."""
+        page = page_or_404(tag)
+        header, rows, _md5, ev_header, ev_rows = export_inputs(page)
+        year = active_year(page)
+        today_day = datetime.now(tz).date()
+        report, new_rows = build_export(page, header, rows, ev_header, ev_rows, year, today_day)
+        table = "".join(f"<tr><td>{h(a)}</td><td>{h(b)}</td><td>{h(c)}</td></tr>" for a, b, c in report)
+        button = ""
+        if new_rows:
+            button = (f'<form method="post" action="/p/{h(tag)}/eventi/esporta">'
+                      '<button>CONFERMA ESPORTAZIONE</button></form>')
         body = [f'<p><a href="/p/{h(tag)}/eventi">&larr; registro eventi</a></p>',
-                f'<h1>{h(tag)} · anteprima esportazione {year}</h1>',
-                '<p class="mut">Solo anteprima: non viene scritto nulla nel registro. Gli eventi già passati non compaiono. '
-                'Regole di scrittura (ARGOMENTO, ORA, TIPO, TESTO) ancora da confermare.</p>',
-                f'<p>Eventi da esportare: <b>{len(cells)}</b></p>',
-                f'<table><tr><th>Data</th><th>Titolo</th><th>Esito</th></tr>{table}</table>']
+                f'<h1>{h(tag)} · esportazione nel registro {year}</h1>',
+                '<p class="mut">Le righe esportate sono Post non approvati: non escono finché non le approvi nella pagina del giorno.</p>',
+                f'<p>Righe nuove: <b>{len(new_rows)}</b></p>',
+                f'<table><tr><th>Data</th><th>Titolo</th><th>Esito</th></tr>{table}</table>', button]
         return page_html(f"Esporta eventi {tag}", "".join(body), theme=tag)
+
+    @app.post("/p/{tag}/eventi/esporta")
+    def events_export_confirm(tag: str, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, md5, ev_header, ev_rows = export_inputs(page)
+        year = active_year(page)
+        today_day = datetime.now(tz).date()
+        _report, new_rows = build_export(page, header, rows, ev_header, ev_rows, year, today_day)
+        if not new_rows:
+            return RedirectResponse(f"/p/{tag}/eventi/esporta", status_code=303)
+        idx = {name: i for i, name in enumerate(header)}
+        rows = insert_by_day(rows, idx, new_rows)
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+        try:
+            registry_for(page).save(buf.getvalue(), md5)
+        except ConflictError as exc:
+            return page_html("Errore", f'<h1>Errore</h1><p>{h(str(exc))}</p>'
+                             f'<p><a href="/p/{h(tag)}/eventi/esporta">Torna all\'anteprima</a></p>')
+        return RedirectResponse(f"/p/{tag}?giorno={int(new_rows[0][idx['GIORNO']])}", status_code=303)
 
     @app.get("/p/{tag}/eventi/riga/{index}", response_class=HTMLResponse)
     def events_edit_form(tag: str, index: int, _=Depends(require_write)):
