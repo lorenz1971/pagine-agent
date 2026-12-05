@@ -15,7 +15,7 @@ from datetime import datetime
 from .facebook import FacebookPage
 from .instagram import InstagramPublisher
 from .media import LocalSource
-from .runner import run_cycle, telegram_notifier
+from .runner import ntfy_notifier, run_cycle
 
 
 class DryRunFacebook:
@@ -85,8 +85,7 @@ def main(argv=None):
         token = os.environ.get(page["token_env"], "")
         return InstagramPublisher(page["instagram_account_id"], token)
 
-    notify = None if args.dry_run else telegram_notifier(
-        os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", ""))
+    notify = None if args.dry_run else ntfy_notifier(os.environ.get("NTFY_TOPIC", ""))
     now = datetime.fromisoformat(args.now) if args.now else None
 
     results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify,

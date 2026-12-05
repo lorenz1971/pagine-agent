@@ -196,6 +196,19 @@ def telegram_notifier(token, chat_id):
     return send
 
 
+def ntfy_notifier(topic):
+    """Notifiche push su ntfy.sh (app ntfy sul cellulare). Senza topic non fa nulla."""
+    if not topic:
+        return None
+
+    def send(message):
+        request = urllib.request.Request(f"https://ntfy.sh/{topic}", data=message.encode("utf-8"),
+                                         headers={"Title": "pagine-agent"})
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            resp.read()
+    return send
+
+
 def _alert(notify, message):
     if notify is None:
         return
