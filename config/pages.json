@@ -24,7 +24,11 @@
       "ai_label": false,
       "instagram_account_id": "17841407308300181",
       "nome": "Cronache da Landwar",
-      "home_image": "/static/home/cdl.jpg"
+      "home_image": "/static/home/cdl.jpg",
+      "registry_years": [
+        2026,
+        2027
+      ]
     },
     {
       "tag": "RdP",

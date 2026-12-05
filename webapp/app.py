@@ -10,10 +10,13 @@ Configurazione (variabili d'ambiente):
   GITHUB_TOKEN                    token fine-grained, solo contenuti del repository pagine-agent
   GITHUB_REPO                     es. lorenz1971/pagine-agent
 """
+import csv
 import hashlib
 import hmac
 import html
+import io
 import os
+import re
 import secrets
 import time
 from datetime import date, datetime, timedelta
@@ -40,7 +43,7 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
-               guest_user=None, guest_password=None, uscite=None):
+               guest_user=None, guest_password=None, uscite=None, events_for=None):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
     app = FastAPI(title="pagine-agent")
@@ -135,6 +138,46 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     def today():
         return datetime.now(tz).timetuple().tm_yday
 
+    def active_year(page):
+        return int(re.search(r"(\d{4})", page["registry_file"]).group(1))
+
+    def years_of(page):
+        return page.get("registry_years") or [active_year(page)]
+
+    def selected_year(page, request):
+        raw = request.query_params.get("anno", "")
+        if not raw:
+            return active_year(page)
+        try:
+            year = int(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Anno non valido")
+        if year not in years_of(page):
+            raise HTTPException(status_code=400, detail="Registro non disponibile per questa pagina")
+        return year
+
+    def anno_suffix(page, year):
+        return "" if year == active_year(page) else f"&anno={year}"
+
+    def year_selector(page, year, action, hidden=""):
+        years = years_of(page)
+        if len(years) < 2:
+            return ""
+        options = "".join(
+            f'<option value="{y}"{" selected" if y == year else ""}>{y}'
+            f'{" (agent)" if y == active_year(page) else " (sola lettura)"}</option>'
+            for y in years)
+        return (f'<form method="get" action="{h(action)}" style="display:inline">{hidden}'
+                f'<label>Registro <select name="anno" onchange="this.form.submit()">{options}</select></label>'
+                f'<noscript><button>Vai</button></noscript></form>')
+
+    def read_only_banner(page, year):
+        if year == active_year(page):
+            return ""
+        return ('<p class="mut" style="border:1px solid #888;padding:8px"><b>Registro ' + str(year) +
+                ': sola lettura.</b> L\'agent pubblica dal file ' + h(page["registry_file"]) +
+                '. Per passare all\'anno, cambia registry_file in config/pages.json.</p>')
+
     def media_listing(page):
         """{Images: {nome: (id, mime)}, Video: {...}} della pagina; vuoto se non disponibile."""
         if media_for is None:
@@ -215,11 +258,15 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll_html()}</div>{logout}')
 
     @app.get("/calendario", response_class=HTMLResponse)
-    def calendar_view(tag: str = "", _=Depends(require_auth)):
+    def calendar_view(request: Request, tag: str = "", _=Depends(require_auth)):
         page = page_or_404(tag) if tag else pages[0]
         tag = page["tag"]
-        header, rows, _md5 = load_registry(page)
-        state, _sha = state_store.load(tag)
+        year = selected_year(page, request)
+        header, rows, _md5 = load_registry(page, year)
+        if year == active_year(page):
+            state, _sha = state_store.load(tag)
+        else:
+            state = {}
         occ = occurrences(rows)
         per_day = {}
         for row in rows:
@@ -232,14 +279,16 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             entry = state.get(f"{row.day}:{row.kind}:{occ[row.index]}", {})
             status_value = entry.get("status") or row.status
             per_day.setdefault(day, []).append((status_value, row.approved))
-        year = calendar_year
         first = date(year, 1, 1)
         days_in_year = (date(year + 1, 1, 1) - first).days
         today_real = datetime.now(tz).date()
         nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
         legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
                   'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
-        body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav}</p>', f'<h2>{h(tag)} · {year}</h2>', legend]
+        body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav}</p>', f'<h2>{h(tag)} · {year}</h2>',
+                read_only_banner(page, year),
+                year_selector(page, year, "/calendario", hidden=f'<input type="hidden" name="tag" value="{h(tag)}">'),
+                legend]
         for month in range(1, 13):
             body.append(f"<h3>{MESI[month - 1]} {year}</h3>")
             body.append('<table class="cal"><tr><th>Sett.</th>' +
@@ -260,7 +309,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 if real == today_real:
                     cls += " today"
                 count = len(items) or ""
-                body.append(f'<td class="{cls}"><a href="/p/{h(tag)}?giorno={day}">'
+                body.append(f'<td class="{cls}"><a href="/p/{h(tag)}?giorno={day}{anno_suffix(page, year)}">'
                             f'{real.day}<br><small>{count}</small></a></td>')
             body.append("</tr></table>")
         body.append("<script>document.addEventListener('DOMContentLoaded', function () {"
@@ -268,6 +317,27 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                     "if (t) { t.scrollIntoView({block: 'center'}); }"
                     "});</script>")
         return page_html(f"Calendario {tag}", "".join(body), theme=tag)
+
+    @app.get("/p/{tag}/eventi", response_class=HTMLResponse)
+    def events_view(tag: str, _=Depends(require_auth)):
+        page = page_or_404(tag)
+        if events_for is None:
+            raise HTTPException(status_code=404, detail="Registro eventi non disponibile")
+        try:
+            text, _md5 = events_for(page).load()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        grid = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=";")]
+        header = [c.strip() for c in grid[0]] if grid else []
+        rows = [r for r in grid[1:] if any(c.strip() for c in r)]
+        head_html = "".join(f"<th>{h(c)}</th>" for c in header)
+        body_rows = "".join("<tr>" + "".join(f"<td>{h(c)}</td>" for c in r) + "</tr>" for r in rows)
+        body = [f'<p><a href="/">&#8962; Home</a> &middot; <a href="/p/{h(tag)}">{h(tag)}</a></p>',
+                f'<h1>{h(tag)} · eventi ({len(rows)})</h1>',
+                '<p class="mut">Sola lettura. Il file è eventi.csv nella cartella Drive della pagina; '
+                'le modifiche si fanno ancora dal file.</p>',
+                f'<table><tr>{head_html}</tr>{body_rows}</table>']
+        return page_html(f"Eventi {tag}", "".join(body), theme=tag)
 
     @app.get("/p/{tag}/file/{file_id}")
     def media_file(tag: str, file_id: str, _=Depends(require_auth)):
@@ -282,34 +352,44 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     def day_view(tag: str, request: Request, giorno: int = 0, mostra: int = 0, settimana: int = 0,
                  _=Depends(require_auth)):
         page = page_or_404(tag)
+        year = selected_year(page, request)
         if settimana and not giorno:
             if not 1 <= settimana <= 53:
                 raise HTTPException(status_code=400, detail="Settimana deve essere tra 1 e 53")
             try:
-                monday = date.fromisocalendar(calendar_year, settimana, 1)
-                giorno = monday.timetuple().tm_yday if monday.year == calendar_year else 1
+                monday = date.fromisocalendar(year, settimana, 1)
+                giorno = monday.timetuple().tm_yday if monday.year == year else 1
             except ValueError:
                 raise HTTPException(status_code=400, detail="Settimana non valida per l'anno")
-        day = giorno or today()
-        can_write = getattr(request.state, "role", "admin") != "guest"
-        header, rows, sha_md5 = load_registry(page)
-        state, _sha = state_store.load(tag)
+        is_active = year == active_year(page)
+        day = giorno or (today() if is_active else 1)
+        can_write = getattr(request.state, "role", "admin") != "guest" and is_active
+        header, rows, sha_md5 = load_registry(page, year)
+        if is_active:
+            state, _sha = state_store.load(tag)
+        else:
+            state = {}
+        anno = anno_suffix(page, year)
+        anno_field = "" if is_active else f'<input type="hidden" name="anno" value="{year}">'
         occ = occurrences(rows)
         body = [f'<p><a href="/">&#8962; Home</a></p>',
-                f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a></h1>',
-                f'<p><a href="/p/{h(tag)}?giorno={day - 1}">&larr; giorno prec.</a> | '
-                f'<a href="/p/{h(tag)}?giorno={day + 1}">giorno succ. &rarr;</a></p>',
+                f'<h1 style="display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;">{h(tag)} &middot; giorno {day} <a href="/calendario?tag={h(tag)}{anno}" style="font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;white-space:nowrap;">calendario</a></h1>',
+                f'<p><a href="/p/{h(tag)}?giorno={day - 1}{anno}">&larr; giorno prec.</a> | '
+                f'<a href="/p/{h(tag)}?giorno={day + 1}{anno}">giorno succ. &rarr;</a></p>',
                 '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:24px;">'
-                f'<form method="get" action="/p/{h(tag)}">'
+                f'<form method="get" action="/p/{h(tag)}">{anno_field}'
                 f'<label>Vai al giorno (1-366) <input type="number" name="giorno" min="1" max="366" '
                 f'value="{day}" required></label> '
                 f'<button type="submit">Vai</button></form> '
-                f'<form method="get" action="/p/{h(tag)}">'
+                f'<form method="get" action="/p/{h(tag)}">{anno_field}'
                 f'<label>Vai alla settimana (1-53) <input type="number" name="settimana" min="1" max="53" '
                 f'required></label> '
                 f'<button type="submit">Vai</button></form></div>',
                 TESTO_CSS_TAG + '<table><tr><th>Ora</th><th>Tipo</th><th>Argomento</th>'
                 '<th>Media</th><th>Approvato</th><th>Esito</th><th>Link post</th></tr>']
+        body.insert(2, read_only_banner(page, year) + year_selector(
+            page, year, f"/p/{tag}", hidden=f'<input type="hidden" name="giorno" value="{day}">') +
+            f'<p><a href="/p/{h(tag)}/eventi">registro eventi</a></p>')
         table_at = len(body) - 1
         listing = media_listing(page)
         day_rows = [r for r in rows if r.day == day and r.kind]
@@ -330,7 +410,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             toggle = "no" if approved else APPROVED
             label = "Revoca" if approved else "Approva"
             cls_ap = "b-revoca" if approved else "b-ok"
-            anteprima = (f'<a class="b-info" href="/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima">'
+            anteprima = (f'<a class="b-info" href="/p/{h(tag)}?giorno={day}&mostra={row.index}{anno}#anteprima">'
                          f'anteprima</a>')
             if can_write:
                 azioni = (
@@ -358,7 +438,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 toolbar_html = azioni
             selected = " class=\"sel\"" if target is not None and row.index == target.index else ""
             body.append(
-                f"<tr{selected}><td><a href=\"/p/{h(tag)}?giorno={day}&mostra={row.index}#anteprima\">"
+                f"<tr{selected}><td><a href=\"/p/{h(tag)}?giorno={day}&mostra={row.index}{anno}#anteprima\">"
                 f"{h(row.get('ORA'))}</a></td><td>{h(row.kind)}</td>"
                 f"<td>{h(row.get('ARGOMENTO'))}</td>"
                 f"<td>{h(row.media or '(auto)')}</td>"
@@ -545,8 +625,14 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             return error_page(str(exc), tag, giorno)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
 
-    def load_registry(page):
-        text, md5 = registry_for(page).load()
+    def load_registry(page, year=None):
+        try:
+            if year is None or year == active_year(page):
+                text, md5 = registry_for(page).load()
+            else:
+                text, md5 = registry_for(page, f"reg{year}.csv").load()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
         header, rows = read_csv(text)
         return header, rows, md5
 
@@ -851,8 +937,11 @@ def from_environment():
     from webapp.pubblicazioni import PubblicazioniSource
     uscite = PubblicazioniSource(service, config["pubblicazioni_file_id"]).get
 
-    def registry_for(page):
-        return DriveRegistry(service, page["drive_folder_id"], page["registry_file"])
+    def registry_for(page, file_name=None):
+        return DriveRegistry(service, page["drive_folder_id"], file_name or page["registry_file"])
+
+    def events_for(page):
+        return DriveRegistry(service, page["drive_folder_id"], "eventi.csv")
 
     def media_for(page):
         return DriveMedia(service, page["drive_folder_id"])
@@ -860,7 +949,7 @@ def from_environment():
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
                       guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
-                      media_for=media_for, uscite=uscite)
+                      media_for=media_for, uscite=uscite, events_for=events_for)
 
 
 app = None
