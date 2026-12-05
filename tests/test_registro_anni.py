@@ -150,3 +150,37 @@ def test_esporta_conferma_scrive_una_volta_sola():
     assert dati["ORA"] and "08:00" <= dati["ORA"] <= "20:00"
     client.post("/p/CdL/eventi/esporta", headers=CREDS, follow_redirects=False)
     assert files["reg2026.csv"].text.count("Nascita di Dick") == 1  # confronto: nessun duplicato
+
+
+def _client_con_rubrica(ora_rubrica, events_text):
+    rubrica = _csv([_row("Post", ora_rubrica, testo="Rubrica", approvato="sì", giorno=350)])
+    files = {"reg2026.csv": FakeRegistry(rubrica), "reg2027.csv": FakeRegistry(_csv([]))}
+    events = FakeRegistry(events_text)
+    pages = [{"tag": "CdL", "registry_file": "reg2026.csv", "drive_folder_id": "x",
+              "registry_years": [2026, 2027]}]
+    app = create_app(pages, lambda page, file_name=None: files[file_name or page["registry_file"]],
+                     FakeState(), timezone="Europe/Rome", auth_user="lorenzo", auth_password="segreta",
+                     events_for=lambda page: events)
+    return TestClient(app), files
+
+
+def test_giorno_doppio_evento_nella_fascia_opposta():
+    # Rubrica alle 10:00 (fascia 09–12): l'evento deve andare nella 14–18.
+    client, files = _client_con_rubrica("10:00", EVENTI_TESTO)
+    client.post("/p/CdL/eventi/esporta", headers=CREDS, follow_redirects=False)
+    testo = files["reg2026.csv"].text
+    header = testo.split("\r\n")[0].split(";")
+    evento = [dict(zip(header, r.split(";"))) for r in testo.split("\r\n")[1:]
+              if r.startswith("350;") and "Nascita di Dick" in r][0]
+    assert "14:00" <= evento["ORA"] <= "18:00", evento["ORA"]
+
+
+def test_giorno_senza_rubrica_usa_la_regola_standard():
+    # Senza post programmato il giorno non è doppio: la regola standard (vicino alle 18:30) resta.
+    client, files = _client_con_rubrica("10:00", EVENTI_TESTO)
+    files["reg2026.csv"].text = _csv([])
+    client.post("/p/CdL/eventi/esporta", headers=CREDS, follow_redirects=False)
+    testo = files["reg2026.csv"].text
+    header = testo.split("\r\n")[0].split(";")
+    evento = [dict(zip(header, r.split(";"))) for r in testo.split("\r\n")[1:] if r.startswith("350;")][0]
+    assert evento["ORA"] == "18:29", evento["ORA"]  # primo minuto libero più vicino alle 18:30

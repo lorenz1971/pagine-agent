@@ -397,14 +397,21 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         m = re.fullmatch(r"(\d{1,2}):(\d{2})", (value or "").strip())
         return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
-    def free_time(taken):
-        """Primo orario tra 08:00 e 20:00, minuti irregolari, almeno 4 ore da quelli presi."""
-        for minute in sorted(range(480, 1201), key=lambda m: abs(m - 1110)):
+    # Giorno con un post programmato: un post nella fascia 09–12 e uno nella 14–18.
+    FASCE = ((540, 720, 630), (840, 1080, 960))  # (inizio, fine, centro) in minuti
+
+    def free_time(taken, window=(480, 1200), center=1110):
+        """Primo orario libero nella finestra, minuti irregolari, almeno 4 ore da quelli presi."""
+        for minute in sorted(range(window[0], window[1] + 1), key=lambda m: abs(m - center)):
             if minute % 60 in (0, 30):
                 continue
             if all(abs(minute - t) >= 240 for t in taken):
                 return f"{minute // 60:02d}:{minute % 60:02d}"
         return None
+
+    def fascia_occupate(times):
+        return {i for i, (lo, hi, _c) in enumerate(FASCE)
+                for t in times if t is not None and lo <= t <= hi}
 
     def build_export(page, header, rows, ev_header, ev_rows, year, today_day):
         """Confronta gli eventi con il registro e prepara le righe nuove. Non scrive nulla."""
@@ -413,9 +420,11 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         sigle = set(page.get("sigle", []))
         existing = {(r[idx["GIORNO"]], r[idx["ARGOMENTO"]]) for r in rows}
         taken = {}
+        programmed = set()  # giorni con un post già nel registro
         for r in rows:
             if r[idx["TIPO"]].strip():
                 taken.setdefault(r[idx["GIORNO"]], []).append(hhmm(r[idx["ORA"]]))
+                programmed.add(r[idx["GIORNO"]])
         hashtags = {}
         for r in rows:
             if r[idx["HASHTAGS"]].strip():
@@ -443,7 +452,21 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             if len([t for t in day_taken if t is not None]) >= 3:
                 report.append((when_txt, titolo, "giorno pieno (3 post)"))
                 continue
-            ora = free_time([t for t in day_taken if t is not None])
+            occupied = [t for t in day_taken if t is not None]
+            if giorno in programmed:
+                # Doppio: l'evento va nella fascia non ancora occupata (09–12 oppure 14–18).
+                libere = [i for i in range(len(FASCE)) if i not in fascia_occupate(occupied)]
+                if not libere:
+                    report.append((when_txt, titolo, "giorno doppio: fasce 09–12 e 14–18 già occupate"))
+                    continue
+                ora = None
+                for i in libere:
+                    lo, hi, centro = FASCE[i]
+                    ora = free_time(occupied, (lo, hi), centro)
+                    if ora:
+                        break
+            else:
+                ora = free_time(occupied)
             if ora is None:
                 report.append((when_txt, titolo, "nessun orario libero"))
                 continue
