@@ -285,7 +285,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
         legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
                   'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
-        body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav}</p>', f'<h2>{h(tag)} · {year}</h2>',
+        body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav} &middot; <a href="/p/{h(tag)}/programmazioni">registro programmazioni</a></p>', f'<h2>{h(tag)} · {year}</h2>',
                 read_only_banner(page, year),
                 year_selector(page, year, "/calendario", hidden=f'<input type="hidden" name="tag" value="{h(tag)}">'),
                 legend]
@@ -601,6 +601,133 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             raise HTTPException(status_code=404, detail="Riga non trovata")
         del rows[index]
         return events_save(page, tag, header, rows, md5)
+
+    # ---- registro programmazioni: stessa pagina del registro eventi, sul file dei post ----
+    PROG_AGENT_COLS = ("STATO", "POST_ID", "ERRORE", "ULTIMO_TENTATIVO")
+    PROG_EDITABLE = ("GIORNO", "ARGOMENTO", "ROMANZO", "TIPO", "MEDIA", "TESTO", "HASHTAGS",
+                     "ORA", "PIATTAFORME", "LINK NEL PRIMO COMMENTO", "APPROVATO")
+
+    def programmazioni_blocked(tag, rows, row, extra=0):
+        """True se una riga dello stesso giorno e tipo, dopo questa, ha già uno stato dell'agent:
+        inserire o togliere una riga sposterebbe lo stato su un'altra riga."""
+        mine = occurrences(rows)[row.index] + extra
+        prefix = f"{row.day}:{row.kind}:"
+        state, _sha = state_store.load(tag)
+        for key in state:
+            suffix = key[len(prefix):] if key.startswith(prefix) else ""
+            if suffix.isdigit() and int(suffix) >= mine:
+                return True
+        return False
+
+    @app.get("/p/{tag}/programmazioni", response_class=HTMLResponse)
+    def programmazioni_view(tag: str, request: Request, _=Depends(require_auth)):
+        page = page_or_404(tag)
+        year = selected_year(page, request)
+        header, rows, _md5 = load_registry(page, year)
+        can_write = getattr(request.state, "role", "admin") != "guest" and year == active_year(page)
+        head_html = "".join(f"<th>{h(c)}</th>" for c in header) + ("<th>azioni</th>" if can_write else "")
+        confirm_js = "return confirm('Eliminare questa riga?')"
+        body_rows = []
+        for row in rows:
+            cells = "".join(f"<td>{h(row.data.get(c, ''))}</td>" for c in header)
+            actions = ""
+            if can_write:
+                actions = (f'<td><a href="/p/{h(tag)}/programmazioni/riga/{row.index}">MODIFICA</a> '
+                           f'<form method="post" action="/p/{h(tag)}/programmazioni/riga/{row.index}/copia" style="display:inline">'
+                           f'<button>COPIA</button></form> '
+                           f'<form method="post" action="/p/{h(tag)}/programmazioni/riga/{row.index}/elimina" '
+                           f'style="display:inline" onsubmit="{h(confirm_js)}">'
+                           f'<button class="b-del">CANCELLA</button></form></td>')
+            body_rows.append(f"<tr>{cells}{actions}</tr>")
+        body = [f'<p><a href="/">&#8962; Home</a> &middot; <a href="/p/{h(tag)}">{h(tag)}</a></p>',
+                f'<h1>{h(tag)} · programmazioni {year} ({len(rows)})</h1>',
+                read_only_banner(page, year),
+                year_selector(page, year, f"/p/{tag}/programmazioni"),
+                f'<table><tr>{head_html}</tr>{"".join(body_rows)}</table>']
+        return page_html(f"Programmazioni {tag}", "".join(body), theme=tag)
+
+    @app.get("/p/{tag}/programmazioni/riga/{index}", response_class=HTMLResponse)
+    def programmazioni_edit_form(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, _md5 = load_registry(page)
+        row = find_row(rows, index)
+        fields = "".join(
+            f'<label style="display:block;margin:8px 0"><b>{h(name)}</b><br>'
+            f'<textarea name="{h(name)}" rows="2" style="width:100%"'
+            f'{"" if name in PROG_EDITABLE else " readonly"}>{h(row.data.get(name, ""))}</textarea></label>'
+            for name in header)
+        body = [f'<p><a href="/p/{h(tag)}/programmazioni">&larr; registro programmazioni</a></p>',
+                f'<h1>{h(tag)} · modifica riga {index}</h1>',
+                '<p class="mut">STATO, POST_ID, ERRORE e ULTIMO_TENTATIVO li scrive l\'agent: non si modificano.</p>',
+                f'<form method="post" action="/p/{h(tag)}/programmazioni/riga/{index}">{fields}'
+                f'<button>Salva</button></form>']
+        return page_html(f"Modifica programmazione {tag}", "".join(body), theme=tag)
+
+    @app.post("/p/{tag}/programmazioni/riga/{index}")
+    async def programmazioni_save_row(tag: str, index: int, request: Request, _=Depends(require_write)):
+        page = page_or_404(tag)
+        form = await request.form()
+        ora = str(form.get("ORA", "")).strip()
+        if ora:
+            try:
+                datetime.strptime(ora, "%H:%M")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="ORA deve essere HH:MM")
+        tipo = str(form.get("TIPO", "")).strip()
+        if tipo and tipo not in TIPI:
+            raise HTTPException(status_code=400, detail="TIPO deve essere Post, Video o Testo")
+        try:
+            header, rows, md5 = load_registry(page)
+            row = find_row(rows, index)
+            for name in PROG_EDITABLE:
+                if name in form:
+                    row.data[name] = str(form.get(name, ""))
+            registry_for(page).save(write_csv(header, rows), md5)
+        except ConflictError as exc:
+            return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(str(exc))}</p>"
+                                            f'<p><a href="/p/{h(tag)}/programmazioni">Torna al registro</a></p>'),
+                                status_code=409)
+        return RedirectResponse(f"/p/{tag}/programmazioni", status_code=303)
+
+    @app.post("/p/{tag}/programmazioni/riga/{index}/copia")
+    def programmazioni_copy_row(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        try:
+            header, rows, md5 = load_registry(page)
+            row = find_row(rows, index)
+            if programmazioni_blocked(tag, rows, row, extra=1):
+                return HTMLResponse(page_markup("Errore", "<h1>Errore</h1><p>Copia non possibile: una riga "
+                                    "successiva dello stesso giorno e tipo ha già uno stato di pubblicazione.</p>"
+                                    f'<p><a href="/p/{h(tag)}/programmazioni">Torna al registro</a></p>'),
+                                    status_code=409)
+            pos = next(i for i, r in enumerate(rows) if r.index == index)
+            data = dict(row.data)
+            for name in PROG_AGENT_COLS + ("APPROVATO",):
+                data[name] = ""
+            rows.insert(pos + 1, Row(index=0, data=data))
+            for i, r in enumerate(rows, start=1):
+                r.index = i
+            registry_for(page).save(write_csv(header, rows), md5)
+        except ConflictError as exc:
+            return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(str(exc))}</p>"), status_code=409)
+        return RedirectResponse(f"/p/{tag}/programmazioni", status_code=303)
+
+    @app.post("/p/{tag}/programmazioni/riga/{index}/elimina")
+    def programmazioni_delete_row(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        try:
+            header, rows, md5 = load_registry(page)
+            row = find_row(rows, index)
+            if programmazioni_blocked(tag, rows, row):
+                return HTMLResponse(page_markup("Errore", "<h1>Errore</h1><p>Riga non eliminabile: ha già uno "
+                                    "stato di pubblicazione, o una riga successiva dello stesso giorno e tipo ce l'ha.</p>"
+                                    f'<p><a href="/p/{h(tag)}/programmazioni">Torna al registro</a></p>'),
+                                    status_code=409)
+            rows = [r for r in rows if r.index != index]
+            registry_for(page).save(write_csv(header, rows), md5)
+        except ConflictError as exc:
+            return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(str(exc))}</p>"), status_code=409)
+        return RedirectResponse(f"/p/{tag}/programmazioni", status_code=303)
 
     @app.get("/p/{tag}/file/{file_id}")
     def media_file(tag: str, file_id: str, _=Depends(require_auth)):

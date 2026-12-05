@@ -184,3 +184,56 @@ def test_giorno_senza_rubrica_usa_la_regola_standard():
     header = testo.split("\r\n")[0].split(";")
     evento = [dict(zip(header, r.split(";"))) for r in testo.split("\r\n")[1:] if r.startswith("350;")][0]
     assert evento["ORA"] == "18:29", evento["ORA"]  # primo minuto libero più vicino alle 18:30
+
+
+def _client_programmazioni(righe, state=None):
+    files = {"reg2026.csv": FakeRegistry(_csv(righe)), "reg2027.csv": FakeRegistry(_csv([]))}
+    app_state = FakeState()
+    app_state.data = state or {}
+    pages = [{"tag": "CdL", "registry_file": "reg2026.csv", "drive_folder_id": "x",
+              "registry_years": [2026, 2027]}]
+    app = create_app(pages, lambda page, file_name=None: files[file_name or page["registry_file"]],
+                     app_state, timezone="Europe/Rome", auth_user="lorenzo", auth_password="segreta",
+                     events_for=None)
+    return TestClient(app), files
+
+
+def test_programmazioni_stessa_struttura_della_pagina_eventi():
+    client, _ = _client_programmazioni([_row("Post", "10:00", testo="Uno", giorno=350)])
+    response = client.get("/p/CdL/programmazioni", headers=CREDS)
+    assert response.status_code == 200
+    assert "<th>azioni</th>" in response.text and "MODIFICA" in response.text
+    assert "COPIA" in response.text and "CANCELLA" in response.text
+    assert "programmazioni 2026 (1)" in response.text
+
+
+def test_programmazioni_copia_inserisce_la_riga_senza_stato():
+    client, files = _client_programmazioni([_row("Post", "10:00", testo="Uno", approvato="sì", giorno=350)])
+    response = client.post("/p/CdL/programmazioni/riga/1/copia", headers=CREDS, follow_redirects=False)
+    assert response.status_code == 303
+    righe = files["reg2026.csv"].text.split("\r\n")[1:]
+    assert len([r for r in righe if r.startswith("350;")]) == 2
+    approvate = [r for r in righe if r.endswith(";sì")]
+    assert len(approvate) == 1  # solo l'originale resta approvata: la copia no
+
+
+def test_programmazioni_copia_bloccata_se_la_riga_successiva_ha_stato():
+    stato = {"350:Post:1": {"status": "published", "post_id": "p9", "error": "", "last_attempt": ""}}
+    righe = [_row("Post", "10:00", testo="Uno", giorno=350), _row("Post", "16:00", testo="Due", giorno=350)]
+    client, files = _client_programmazioni(righe, state=stato)
+    before = files["reg2026.csv"].text
+    response = client.post("/p/CdL/programmazioni/riga/1/copia", headers=CREDS, follow_redirects=False)
+    assert response.status_code == 409
+    assert files["reg2026.csv"].text == before  # nessuna scrittura
+
+
+def test_programmazioni_cancella_e_modifica():
+    righe = [_row("Post", "10:00", testo="Uno", giorno=350), _row("Post", "16:00", testo="Due", giorno=351)]
+    client, files = _client_programmazioni(righe)
+    client.post("/p/CdL/programmazioni/riga/1/elimina", headers=CREDS, follow_redirects=False)
+    assert "Uno" not in files["reg2026.csv"].text and "Due" in files["reg2026.csv"].text
+    client.post("/p/CdL/programmazioni/riga/1/copia", headers=CREDS, follow_redirects=False)  # riga 1 = Due
+    response = client.post("/p/CdL/programmazioni/riga/1", headers=CREDS, data={"TESTO": "Cambiato", "ORA": "17:00"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert "Cambiato" in files["reg2026.csv"].text and "17:00" in files["reg2026.csv"].text
