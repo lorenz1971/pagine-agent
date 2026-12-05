@@ -33,7 +33,9 @@ def _client(events_text=None):
               "registry_years": [2026, 2027]}]
     app = create_app(pages, registry_for, state, timezone="Europe/Rome",
                      auth_user="lorenzo", auth_password="segreta", events_for=events_for if events else None)
-    return TestClient(app), files
+    client = TestClient(app)
+    client.events = events
+    return client, files
 
 
 def test_anno_attivo_mostra_registro_e_stato_normali():
@@ -75,3 +77,42 @@ def test_pagina_eventi_mostra_le_righe():
     assert response.status_code == 200
     assert "Nascita di Asimov" in response.text
     assert "eventi (1)" in response.text
+
+
+EVENTI = "DATA;RIPETI;TIPO;TITOLO\r\n02-gen;ogni anno;Ricorrenza;Asimov\r\n16-dic;ogni anno;Ricorrenza;Dick\r\n"
+
+
+def test_copia_duplica_la_riga_dopo():
+    client, _ = _client(events_text=EVENTI)
+    response = client.post("/p/CdL/eventi/riga/0/copia", headers=CREDS, follow_redirects=False)
+    assert response.status_code == 303
+    rows = [line for line in client.events.text.split("\r\n") if line]
+    assert rows[1] == rows[2] == "02-gen;ogni anno;Ricorrenza;Asimov"
+    assert rows[3] == "16-dic;ogni anno;Ricorrenza;Dick"
+
+
+def test_cancella_rimuove_la_riga():
+    client, _ = _client(events_text=EVENTI)
+    response = client.post("/p/CdL/eventi/riga/0/elimina", headers=CREDS, follow_redirects=False)
+    assert response.status_code == 303
+    assert "Asimov" not in client.events.text and "Dick" in client.events.text
+
+
+def test_modifica_salva_i_campi():
+    client, _ = _client(events_text=EVENTI)
+    response = client.post("/p/CdL/eventi/riga/1", headers=CREDS, follow_redirects=False,
+                           data={"c0": "16-dic", "c1": "ogni anno", "c2": "Ricorrenza", "c3": "Philip K. Dick; ristampa"})
+    assert response.status_code == 303
+    assert '"Philip K. Dick; ristampa"' in client.events.text  # il ; nel titolo viene quotato
+
+
+def test_riga_inesistente_risponde_404():
+    client, _ = _client(events_text=EVENTI)
+    assert client.post("/p/CdL/eventi/riga/9/copia", headers=CREDS, follow_redirects=False).status_code == 404
+    assert client.get("/p/CdL/eventi/riga/9", headers=CREDS).status_code == 404
+
+
+def test_pagina_eventi_mostra_i_tasti():
+    client, _ = _client(events_text=EVENTI)
+    response = client.get("/p/CdL/eventi", headers=CREDS)
+    assert "MODIFICA" in response.text and "COPIA" in response.text and "CANCELLA" in response.text

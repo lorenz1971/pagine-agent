@@ -318,26 +318,98 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                     "});</script>")
         return page_html(f"Calendario {tag}", "".join(body), theme=tag)
 
-    @app.get("/p/{tag}/eventi", response_class=HTMLResponse)
-    def events_view(tag: str, _=Depends(require_auth)):
-        page = page_or_404(tag)
+    def events_grid(page):
         if events_for is None:
             raise HTTPException(status_code=404, detail="Registro eventi non disponibile")
         try:
-            text, _md5 = events_for(page).load()
+            text, md5 = events_for(page).load()
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
-        grid = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=";")]
+        grid = list(csv.reader(io.StringIO(text, newline=""), delimiter=";"))
         header = [c.strip() for c in grid[0]] if grid else []
-        rows = [r for r in grid[1:] if any(c.strip() for c in r)]
-        head_html = "".join(f"<th>{h(c)}</th>" for c in header)
-        body_rows = "".join("<tr>" + "".join(f"<td>{h(c)}</td>" for c in r) + "</tr>" for r in rows)
+        width = len(header)
+        rows = [(list(r) + [""] * width)[:width] for r in grid[1:] if any(c.strip() for c in r)]
+        return header, rows, md5
+
+    def events_save(page, tag, header, rows, md5):
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+        try:
+            events_for(page).save(buf.getvalue(), md5)
+        except ConflictError as exc:
+            return page_html("Errore", f'<h1>Errore</h1><p>{h(str(exc))}</p>'
+                             f'<p><a href="/p/{h(tag)}/eventi">Torna al registro eventi</a></p>')
+        return RedirectResponse(f"/p/{tag}/eventi", status_code=303)
+
+    @app.get("/p/{tag}/eventi", response_class=HTMLResponse)
+    def events_view(tag: str, request: Request, _=Depends(require_auth)):
+        page = page_or_404(tag)
+        header, rows, _md5 = events_grid(page)
+        can_write = getattr(request.state, "role", "admin") != "guest"
+        head_html = "".join(f"<th>{h(c)}</th>" for c in header) + ("<th>azioni</th>" if can_write else "")
+        confirm_js = "return confirm('Eliminare questa riga?')"
+        body_rows = []
+        for i, r in enumerate(rows):
+            cells = "".join(f"<td>{h(c)}</td>" for c in r)
+            actions = ""
+            if can_write:
+                actions = (f'<td><a href="/p/{h(tag)}/eventi/riga/{i}">MODIFICA</a> '
+                           f'<form method="post" action="/p/{h(tag)}/eventi/riga/{i}/copia" style="display:inline">'
+                           f'<button>COPIA</button></form> '
+                           f'<form method="post" action="/p/{h(tag)}/eventi/riga/{i}/elimina" '
+                           f'style="display:inline" onsubmit="{h(confirm_js)}">'
+                           f'<button class="b-del">CANCELLA</button></form></td>')
+            body_rows.append(f"<tr>{cells}{actions}</tr>")
         body = [f'<p><a href="/">&#8962; Home</a> &middot; <a href="/p/{h(tag)}">{h(tag)}</a></p>',
                 f'<h1>{h(tag)} · eventi ({len(rows)})</h1>',
-                '<p class="mut">Sola lettura. Il file è eventi.csv nella cartella Drive della pagina; '
-                'le modifiche si fanno ancora dal file.</p>',
-                f'<table><tr>{head_html}</tr>{body_rows}</table>']
+                f'<table><tr>{head_html}</tr>{"".join(body_rows)}</table>']
         return page_html(f"Eventi {tag}", "".join(body), theme=tag)
+
+    @app.get("/p/{tag}/eventi/riga/{index}", response_class=HTMLResponse)
+    def events_edit_form(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, _md5 = events_grid(page)
+        if not 0 <= index < len(rows):
+            raise HTTPException(status_code=404, detail="Riga non trovata")
+        fields = "".join(
+            f'<label style="display:block;margin:8px 0"><b>{h(name)}</b><br>'
+            f'<textarea name="c{i}" rows="2" style="width:100%">{h(value)}</textarea></label>'
+            for i, (name, value) in enumerate(zip(header, rows[index])))
+        body = [f'<p><a href="/p/{h(tag)}/eventi">&larr; registro eventi</a></p>',
+                f'<h1>{h(tag)} · modifica evento {index + 1}</h1>',
+                f'<form method="post" action="/p/{h(tag)}/eventi/riga/{index}">{fields}'
+                f'<button>Salva</button></form>']
+        return page_html(f"Modifica evento {tag}", "".join(body), theme=tag)
+
+    @app.post("/p/{tag}/eventi/riga/{index}")
+    async def events_save_row(tag: str, index: int, request: Request, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, md5 = events_grid(page)
+        if not 0 <= index < len(rows):
+            raise HTTPException(status_code=404, detail="Riga non trovata")
+        form = await request.form()
+        rows[index] = [str(form.get(f"c{i}", "")) for i in range(len(header))]
+        return events_save(page, tag, header, rows, md5)
+
+    @app.post("/p/{tag}/eventi/riga/{index}/copia")
+    def events_copy_row(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, md5 = events_grid(page)
+        if not 0 <= index < len(rows):
+            raise HTTPException(status_code=404, detail="Riga non trovata")
+        rows.insert(index + 1, list(rows[index]))
+        return events_save(page, tag, header, rows, md5)
+
+    @app.post("/p/{tag}/eventi/riga/{index}/elimina")
+    def events_delete_row(tag: str, index: int, _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, md5 = events_grid(page)
+        if not 0 <= index < len(rows):
+            raise HTTPException(status_code=404, detail="Riga non trovata")
+        del rows[index]
+        return events_save(page, tag, header, rows, md5)
 
     @app.get("/p/{tag}/file/{file_id}")
     def media_file(tag: str, file_id: str, _=Depends(require_auth)):
