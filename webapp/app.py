@@ -365,7 +365,83 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         body = [f'<p><a href="/">&#8962; Home</a> &middot; <a href="/p/{h(tag)}">{h(tag)}</a></p>',
                 f'<h1>{h(tag)} · eventi ({len(rows)})</h1>',
                 f'<table><tr>{head_html}</tr>{"".join(body_rows)}</table>']
+        if can_write:
+            body.insert(2, f'<p><a href="/p/{h(tag)}/eventi/importa">IMPORTA</a></p>')
         return page_html(f"Eventi {tag}", "".join(body), theme=tag)
+
+    def parse_events_csv(text):
+        grid = list(csv.reader(io.StringIO(text, newline=""), delimiter=";"))
+        header = [c.strip() for c in grid[0]] if grid else []
+        return header, [r for r in grid[1:] if any(c.strip() for c in r)]
+
+    def same_header(a, b):
+        return [c.upper() for c in a] == [c.upper() for c in b]
+
+    def new_events(rows, incoming, width):
+        """Righe di incoming non ancora presenti in rows (confronto esatto), senza duplicati."""
+        seen = {tuple((list(r) + [""] * width)[:width]) for r in rows}
+        added = []
+        for r in incoming:
+            key = tuple((list(r) + [""] * width)[:width])
+            if key in seen:
+                continue
+            seen.add(key)
+            added.append(list(key))
+        return added
+
+    @app.get("/p/{tag}/eventi/importa", response_class=HTMLResponse)
+    def events_import_form(tag: str, _=Depends(require_write)):
+        page_or_404(tag)
+        body = [f'<p><a href="/p/{h(tag)}/eventi">&larr; registro eventi</a></p>',
+                f'<h1>{h(tag)} · importa eventi</h1>',
+                '<p class="mut">Il CSV deve avere le stesse colonne del registro eventi, separatore ;. '
+                'Le righe già presenti non vengono duplicate: le altre si aggiungono in fondo.</p>',
+                f'<form method="post" action="/p/{h(tag)}/eventi/importa/anteprima" enctype="multipart/form-data">'
+                '<input type="file" name="file" accept=".csv,text/csv" required> '
+                '<button>Controlla</button></form>']
+        return page_html(f"Importa eventi {tag}", "".join(body), theme=tag)
+
+    @app.post("/p/{tag}/eventi/importa/anteprima", response_class=HTMLResponse)
+    async def events_import_preview(tag: str, file: UploadFile = File(...), _=Depends(require_write)):
+        page = page_or_404(tag)
+        header, rows, _md5 = events_grid(page)
+        data = await file.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(status_code=413, detail="File troppo grande")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=400, detail="Il file non è in UTF-8")
+        new_header, incoming = parse_events_csv(text)
+        if not same_header(new_header, header):
+            raise HTTPException(status_code=400, detail="Le colonne del CSV non corrispondono al registro eventi")
+        fresh = new_events(rows, incoming, len(header))
+        skipped = len(incoming) - len(fresh)
+        table = "".join("<tr>" + "".join(f"<td>{h(c)}</td>" for c in r) + "</tr>" for r in fresh)
+        head = "".join(f"<th>{h(c)}</th>" for c in header)
+        body = [f'<p><a href="/p/{h(tag)}/eventi/importa">&larr; altro file</a></p>',
+                f'<h1>{h(tag)} · anteprima importazione</h1>',
+                f'<p>Righe nuove: <b>{len(fresh)}</b> · già presenti (saltate): <b>{skipped}</b></p>']
+        if fresh:
+            body.append(f'<table><tr>{head}</tr>{table}</table>')
+            body.append(f'<form method="post" action="/p/{h(tag)}/eventi/importa">'
+                        f'<textarea name="dati" style="display:none">{h(text)}</textarea>'
+                        '<button>CONFERMA IMPORTAZIONE</button></form>')
+        else:
+            body.append('<p>Nessuna riga nuova da importare.</p>')
+        return page_html(f"Anteprima importazione {tag}", "".join(body), theme=tag)
+
+    @app.post("/p/{tag}/eventi/importa")
+    async def events_import_confirm(tag: str, request: Request, _=Depends(require_write)):
+        page = page_or_404(tag)
+        form = await request.form()
+        text = str(form.get("dati", ""))
+        header, rows, md5 = events_grid(page)
+        new_header, incoming = parse_events_csv(text)
+        if not same_header(new_header, header):
+            raise HTTPException(status_code=400, detail="Le colonne del CSV non corrispondono al registro eventi")
+        rows.extend(new_events(rows, incoming, len(header)))
+        return events_save(page, tag, header, rows, md5)
 
     @app.get("/p/{tag}/eventi/riga/{index}", response_class=HTMLResponse)
     def events_edit_form(tag: str, index: int, _=Depends(require_write)):
