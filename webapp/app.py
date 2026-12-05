@@ -365,7 +365,59 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         body = [f'<p><a href="/">&#8962; Home</a> &middot; <a href="/p/{h(tag)}">{h(tag)}</a></p>',
                 f'<h1>{h(tag)} · eventi ({len(rows)})</h1>',
                 f'<table><tr>{head_html}</tr>{"".join(body_rows)}</table>']
+        if can_write:
+            body.insert(2, f'<p><a href="/p/{h(tag)}/eventi/esporta">ESPORTA nel registro {active_year(page)}</a></p>')
         return page_html(f"Eventi {tag}", "".join(body), theme=tag)
+
+    MESI_ABBR = {"gen": 1, "feb": 2, "mar": 3, "apr": 4, "mag": 5, "giu": 6,
+                 "lug": 7, "ago": 8, "set": 9, "ott": 10, "nov": 11, "dic": 12}
+
+    def event_date(data, year):
+        """Data di un evento nell'anno dato: «GG/MM», «GG/MM/AAAA» o «GG-mes» (es. 02-gen)."""
+        data = data.strip().lower()
+        m = re.fullmatch(r"(\d{2})-([a-z]{3})", data)
+        if m and m.group(2) in MESI_ABBR:
+            day, month, found_year = int(m.group(1)), MESI_ABBR[m.group(2)], year
+        else:
+            m = re.fullmatch(r"(\d{2})/(\d{2})(?:/(\d{4}))?", data)
+            if not m:
+                return None
+            day, month = int(m.group(1)), int(m.group(2))
+            found_year = int(m.group(3)) if m.group(3) else year
+        if found_year != year:
+            return None
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+
+    @app.get("/p/{tag}/eventi/esporta", response_class=HTMLResponse)
+    def events_export_preview(tag: str, _=Depends(require_write)):
+        """Anteprima: quali eventi finirebbero nel registro dell'anno attivo. Non scrive nulla."""
+        page = page_or_404(tag)
+        header, rows, _md5 = events_grid(page)
+        year = active_year(page)
+        today_day = datetime.now(tz).date()
+        cells = []
+        for r in rows:
+            data = dict(zip(header, r))
+            when = event_date(data.get("DATA", ""), year)
+            titolo = data.get("TITOLO", "")
+            if when is None:
+                cells.append(("", titolo, "data non riconosciuta o di altro anno"))
+            elif when < today_day:
+                continue
+            else:
+                cells.append((f"{when.day:02d}/{when.month:02d}/{when.year} (GIORNO {when.timetuple().tm_yday})",
+                              titolo, "da esportare"))
+        table = "".join(f"<tr><td>{h(a)}</td><td>{h(b)}</td><td>{h(c)}</td></tr>" for a, b, c in cells)
+        body = [f'<p><a href="/p/{h(tag)}/eventi">&larr; registro eventi</a></p>',
+                f'<h1>{h(tag)} · anteprima esportazione {year}</h1>',
+                '<p class="mut">Solo anteprima: non viene scritto nulla nel registro. Gli eventi già passati non compaiono. '
+                'Regole di scrittura (ARGOMENTO, ORA, TIPO, TESTO) ancora da confermare.</p>',
+                f'<p>Eventi da esportare: <b>{len(cells)}</b></p>',
+                f'<table><tr><th>Data</th><th>Titolo</th><th>Esito</th></tr>{table}</table>']
+        return page_html(f"Esporta eventi {tag}", "".join(body), theme=tag)
 
     @app.get("/p/{tag}/eventi/riga/{index}", response_class=HTMLResponse)
     def events_edit_form(tag: str, index: int, _=Depends(require_write)):

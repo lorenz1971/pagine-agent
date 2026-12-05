@@ -116,3 +116,15 @@ def test_pagina_eventi_mostra_i_tasti():
     client, _ = _client(events_text=EVENTI)
     response = client.get("/p/CdL/eventi", headers=CREDS)
     assert "MODIFICA" in response.text and "COPIA" in response.text and "CANCELLA" in response.text
+
+
+def test_esporta_anteprima_non_scrive_e_salta_i_passati():
+    text = ("DATA;RIPETI;TIPO;TITOLO\r\n16-dic;ogni anno;Ricorrenza;Dick\r\n"
+            "02-gen;ogni anno;Ricorrenza;Asimov\r\n12/11/2025;;Lancio;Vecchio\r\n")
+    client, _ = _client(events_text=text)
+    before = client.events.text
+    response = client.get("/p/CdL/eventi/esporta", headers=CREDS)
+    assert response.status_code == 200
+    assert "Dick" in response.text and "GIORNO 350" in response.text
+    assert "data non riconosciuta o di altro anno" in response.text  # anno diverso: segnalato, non esportato
+    assert client.events.text == before  # nessuna scrittura
