@@ -263,6 +263,10 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 body.append(f'<td class="{cls}"><a href="/p/{h(tag)}?giorno={day}">'
                             f'{real.day}<br><small>{count}</small></a></td>')
             body.append("</tr></table>")
+        body.append("<script>document.addEventListener('DOMContentLoaded', function () {"
+                    "var t = document.querySelector('td.today');"
+                    "if (t) { t.scrollIntoView({block: 'center'}); }"
+                    "});</script>")
         return page_html(f"Calendario {tag}", "".join(body), theme=tag)
 
     @app.get("/p/{tag}/file/{file_id}")
