@@ -651,42 +651,26 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         page = page_or_404(tag)
         header, rows, _md5 = load_registry(page)
         row = find_row(rows, index)
-        fields = "".join(
-            f'<label style="display:block;margin:8px 0"><b>{h(name)}</b><br>'
-            f'<textarea name="{h(name)}" rows="2" style="width:100%"'
-            f'{"" if name in PROG_EDITABLE else " readonly"}>{h(row.data.get(name, ""))}</textarea></label>'
-            for name in header)
         body = [f'<p><a href="/p/{h(tag)}/programmazioni">&larr; registro programmazioni</a></p>',
                 f'<h1>{h(tag)} · modifica riga {index}</h1>',
-                '<p class="mut">STATO, POST_ID, ERRORE e ULTIMO_TENTATIVO li scrive l\'agent: non si modificano.</p>',
-                f'<form method="post" action="/p/{h(tag)}/programmazioni/riga/{index}">{fields}'
-                f'<button>Salva</button></form>']
+                row_mask_html(tag, row, f"/p/{tag}/programmazioni/riga/{index}", row.day)]
         return page_html(f"Modifica programmazione {tag}", "".join(body), theme=tag)
 
     @app.post("/p/{tag}/programmazioni/riga/{index}")
     async def programmazioni_save_row(tag: str, index: int, request: Request, _=Depends(require_write)):
         page = page_or_404(tag)
         form = await request.form()
-        ora = str(form.get("ORA", "")).strip()
-        if ora:
-            try:
-                datetime.strptime(ora, "%H:%M")
-            except ValueError:
-                raise HTTPException(status_code=400, detail="ORA deve essere HH:MM")
-        tipo = str(form.get("TIPO", "")).strip()
-        if tipo and tipo not in TIPI:
-            raise HTTPException(status_code=400, detail="TIPO deve essere Post, Video o Testo")
         try:
             header, rows, md5 = load_registry(page)
             row = find_row(rows, index)
-            for name in PROG_EDITABLE:
-                if name in form:
-                    row.data[name] = str(form.get(name, ""))
+            erro = row_mask_apply(row, form)
+            if erro:
+                return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(erro)}</p>"
+                                    f'<p><a href="/p/{h(tag)}/programmazioni">Torna al registro</a></p>'),
+                                    status_code=400)
             registry_for(page).save(write_csv(header, rows), md5)
         except ConflictError as exc:
-            return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(str(exc))}</p>"
-                                            f'<p><a href="/p/{h(tag)}/programmazioni">Torna al registro</a></p>'),
-                                status_code=409)
+            return HTMLResponse(page_markup("Errore", f"<h1>Errore</h1><p>{h(str(exc))}</p>"), status_code=409)
         return RedirectResponse(f"/p/{tag}/programmazioni", status_code=303)
 
     @app.post("/p/{tag}/programmazioni/riga/{index}/copia")
@@ -872,47 +856,78 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             return error_page(str(exc), tag, giorno)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
 
+    ROW_MASK_LEFT = ("ORA", "TIPO", "MEDIA")
+    ROW_MASK_RIGHT = ("ARGOMENTO", "ROMANZO", "HASHTAGS", "PIATTAFORME", "LINK NEL PRIMO COMMENTO")
+    ROW_MASK_SAVED = ("ORA", "TIPO", "MEDIA", "ARGOMENTO", "ROMANZO", "HASHTAGS", "PIATTAFORME",
+                      "LINK NEL PRIMO COMMENTO", "TESTO")
+    ROW_MASK_READONLY = ("STATO", "POST_ID", "ERRORE", "ULTIMO_TENTATIVO")
+
+    def row_mask_html(tag, row, action, giorno):
+        """Maschera di MODIFICA della riga: stessa per la pagina del giorno e per il registro programmazioni."""
+        def field(name, label=None):
+            value = row.data.get(name, "")
+            if name == "TIPO":
+                opts = "".join(f'<option value="{o}"{" selected" if value == o else ""}>{o or "(vuoto)"}</option>'
+                               for o in ("", "Post", "Video", "Testo"))
+                control = f'<select name="TIPO">{opts}</select>'
+            else:
+                control = f'<input name="{h(name)}" value="{h(value)}">'
+            return f'<label>{h(label or name)}<br>{control}</label>'
+
+        left = "".join(field(n) for n in ROW_MASK_LEFT)
+        right = "".join(field(n) for n in ROW_MASK_RIGHT)
+        readonly = "".join(
+            f'<label>{h(n)}<br><input value="{h(row.data.get(n, ""))}" readonly></label>'
+            for n in ROW_MASK_READONLY)
+        return (f'<form method="post" action="{h(action)}" style="display:grid;'
+                f'grid-template-columns:1fr 1fr;gap:12px 24px;max-width:960px">'
+                f'<input type="hidden" name="giorno" value="{giorno}">'
+                f'<div style="display:grid;gap:10px">{left}{readonly}</div>'
+                f'<div style="display:grid;gap:10px">{right}</div>'
+                f'<label style="grid-column:1/3">TESTO<br>'
+                f'<textarea name="TESTO" rows="8" style="width:100%">{h(row.data.get("TESTO", ""))}</textarea></label>'
+                f'<div style="grid-column:1/3"><button>Salva</button></div></form>')
+
+    def row_mask_apply(row, form):
+        """Applica i campi della maschera alla riga. Restituisce un messaggio d'errore o None."""
+        ora = str(form.get("ORA", "")).strip()
+        if ora:
+            try:
+                datetime.strptime(ora, "%H:%M")
+            except ValueError:
+                return "ORA deve essere HH:MM"
+        tipo = str(form.get("TIPO", "")).strip()
+        if tipo not in ("",) + TIPI:
+            return "TIPO deve essere Post, Video, Testo o vuoto"
+        if tipo != row.get("TIPO") and (row.status or row.get("POST_ID")):
+            return "Non cambio il TIPO di una riga che ha già uno stato di pubblicazione"
+        row.data["ORA"] = ora
+        for name in ROW_MASK_SAVED:
+            if name not in ("ORA",) and name in form:
+                row.data[name] = str(form.get(name, ""))
+        return None
+
     @app.get("/p/{tag}/riga/{index}", response_class=HTMLResponse)
     def edit_form(tag: str, index: int, giorno: int = 0, _=Depends(require_auth)):
         page = page_or_404(tag)
         header, rows, _md5 = load_registry(page)
         row = find_row(rows, index)
         day = giorno or row.day
-        fields = [("ORA", "Ora (HH:MM)"), ("TESTO", "Testo"), ("HASHTAGS", "Hashtag"),
-                  ("LINK NEL PRIMO COMMENTO", "Link nel primo commento")]
-        inputs = []
-        for name, label in fields:
-            value = row.get(name)
-            if name == "TESTO":
-                control = f'<textarea name="{name}" rows="8" cols="70">{h(value)}</textarea>'
-            else:
-                control = f'<input name="{name}" value="{h(value)}" size="70">'
-            inputs.append(f"<p><label>{label}<br>{control}</label></p>")
         form = (f'<h1>{h(tag)} · riga {index}</h1>'
-                f'<form method="post" action="/p/{h(tag)}/riga/{index}">'
-                f'<input type="hidden" name="giorno" value="{day}">'
-                + "".join(inputs) + '<button>Salva</button></form>')
+                + row_mask_html(tag, row, f"/p/{tag}/riga/{index}", day))
         return page_html(f"{tag} riga {index}", form, theme=tag)
 
     @app.post("/p/{tag}/riga/{index}")
-    def edit_save(tag: str, index: int, giorno: int = Form(...),
-                  ORA: str = Form(""), TESTO: str = Form(""), HASHTAGS: str = Form(""),
-                  LINK: str = Form("", alias="LINK NEL PRIMO COMMENTO"),
-                  _=Depends(require_write)):
+    async def edit_save(tag: str, index: int, request: Request, _=Depends(require_write)):
         page = page_or_404(tag)
-        if ORA:
-            try:
-                datetime.strptime(ORA, "%H:%M")
-            except ValueError:
-                raise HTTPException(status_code=400, detail="ORA deve essere HH:MM")
+        form = await request.form()
+        giorno = int(str(form.get("giorno", "0")) or 0)
         try:
             header, rows, md5 = load_registry(page)
             row = find_row(rows, index)
-            if ORA:
-                row.data["ORA"] = ORA
-            row.data["TESTO"] = TESTO
-            row.data["HASHTAGS"] = HASHTAGS
-            row.data["LINK NEL PRIMO COMMENTO"] = LINK
+            erro = row_mask_apply(row, form)
+            if erro:
+                return error_page(erro, tag, giorno, status_code=400)
             registry_for(page).save(write_csv(header, rows), md5)
         except ConflictError as exc:
             return error_page(str(exc), tag, giorno)

@@ -237,3 +237,19 @@ def test_programmazioni_cancella_e_modifica():
                            follow_redirects=False)
     assert response.status_code == 303
     assert "Cambiato" in files["reg2026.csv"].text and "17:00" in files["reg2026.csv"].text
+
+
+def test_maschera_modifica_stesso_layout_su_pagina_giorno_e_programmazioni():
+    righe = [_row("Post", "10:00", testo="Uno", giorno=350)]
+    client, files = _client_programmazioni(righe)
+    giorno = client.get("/p/CdL/riga/1?giorno=350", headers=CREDS)
+    prog = client.get("/p/CdL/programmazioni/riga/1", headers=CREDS)
+    for risposta in (giorno, prog):
+        assert risposta.status_code == 200
+        for campo in ('name="ORA"', 'name="TIPO"', 'name="MEDIA"', 'name="ARGOMENTO"', 'name="ROMANZO"',
+                      'name="TESTO"', 'readonly'):
+            assert campo in risposta.text, campo
+    client.post("/p/CdL/riga/1", headers=CREDS, data={"giorno": "350", "ORA": "16:47", "TIPO": "Post",
+                "TESTO": "Nuovo", "ARGOMENTO": "Prova", "ROMANZO": "", "HASHTAGS": "", "PIATTAFORME": "facebook",
+                "MEDIA": "", "LINK NEL PRIMO COMMENTO": ""}, follow_redirects=False)
+    assert "16:47" in files["reg2026.csv"].text and "Nuovo" in files["reg2026.csv"].text
