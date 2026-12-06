@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import html
 import io
+import logging
 import os
 import re
 import secrets
@@ -1000,13 +1001,18 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         if len(data) > MAX_UPLOAD:
             return error_page("File troppo grande (massimo 15 MB).", tag, giorno, status_code=413)
         stem = f"{row.day:03d}{stem_suffix(occurrences(rows)[row.index])}"
-        media = media_for(page)
-        for name in media.list(folder):
-            base = os.path.splitext(name)[0]
-            if base == stem or base.endswith("_" + stem):
-                return error_page(f"Esiste già «{name}» in {folder}: non sovrascrivo. "
-                                  "Eliminalo su Drive se vuoi sostituirlo.", tag, giorno)
-        media.upload(folder, f"{stem}{ext}", data, allowed[ext])
+        try:  # errori di Drive: messaggio leggibile invece di «Internal Server Error»
+            media = media_for(page)
+            for name in media.list(folder):
+                base = os.path.splitext(name)[0]
+                if base == stem or base.endswith("_" + stem):
+                    return error_page(f"Esiste già «{name}» in {folder}: non sovrascrivo. "
+                                      "Eliminalo su Drive se vuoi sostituirlo.", tag, giorno)
+            media.upload(folder, f"{stem}{ext}", data, allowed[ext])
+        except Exception as exc:
+            logging.getLogger("pagine-agent").exception("upload media fallito: %s/%s", folder, stem)
+            return error_page(f"Caricamento su Drive non riuscito ({type(exc).__name__}): {exc}",
+                              tag, giorno, status_code=502)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}&mostra={index}#anteprima", status_code=303)
 
     @app.post("/p/{tag}/stato")
