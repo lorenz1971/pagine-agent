@@ -26,9 +26,5 @@
     "last_attempt": "2026-12-06T18:54:41+00:00",
     "post_id": "860137250508130_122149365855050097",
     "status": "published"
-  },
-  "341:Post:0": {
-    "error": "Orario superato di 177 min: saltato",
-    "status": "skipped"
   }
 }
