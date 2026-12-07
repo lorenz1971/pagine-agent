@@ -18,6 +18,15 @@ Pubblica post programmati sulle pagine Facebook SdS e CdL. Gira su GitHub Action
   - `GDRIVE_SA_JSON`: chiave JSON del service account Google
   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: avvisi (opzionali)
 
+
+## Threads
+
+La piattaforma di ogni post la decide la colonna `PIATTAFORME` del registro (`facebook`, `instagram`, `threads`, separati da virgola). Threads pubblica righe `Testo` (solo testo) e `Post` (testo + immagine da `Images/`), massimo 500 caratteri compresi gli hashtag; il link del primo commento diventa una risposta al post. Video e caroselli vengono saltati su Threads.
+
+Una pagina pubblica su Threads solo se in `config/pages.json` ha `"threads_user_id"` (ID dell'account Threads) e il secret indicato in `"threads_token_env"` contiene un token utente Threads valido. Senza `threads_user_id` le righe `threads` vengono saltate con «Threads non configurato».
+
+Secret: `THREADS_TOKEN_SDS`, `THREADS_TOKEN_CDL`, `THREADS_TOKEN_RDP` (token utente Threads, facoltativi) e `GH_SECRETS_TOKEN` (token GitHub fine-grained con «Secrets: read and write» su questo repo). Il token Threads scade dopo 60 giorni: il workflow `threads-token` lo rinnova ogni lunedì e riscrive il secret; se fallisce manda un avviso su ntfy (`NTFY_TOPIC`).
+
 ## Prove in locale
 
 ```

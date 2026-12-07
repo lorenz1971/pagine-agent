@@ -3,6 +3,7 @@
 Variabili d'ambiente (GitHub Secrets in produzione):
   FB_TOKEN_SDS, FB_TOKEN_CDL   token di Pagina (uno per pagina; nomi in config/pages.json)
   GDRIVE_SA_JSON               chiave JSON del service account Google Drive
+  THREADS_TOKEN_<TAG>           token utente Threads (nome in threads_token_env, facoltativo)
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   avvisi (opzionali)
 """
 import argparse
@@ -14,6 +15,7 @@ from datetime import datetime
 
 from .facebook import FacebookPage
 from .instagram import InstagramPublisher
+from .threads import ThreadsPublisher
 from .media import LocalSource
 from .runner import ntfy_notifier, run_cycle
 
@@ -31,6 +33,18 @@ class DryRunFacebook:
 
     def first_comment(self, post_id, message):
         print(f"[dry-run {self.tag}] primo commento: {message}")
+
+
+class DryRunThreads:
+    def __init__(self, tag):
+        self.tag = tag
+
+    def publish(self, text, image_url=None):
+        print(f"[dry-run {self.tag}] Threads: pubblicherei {image_url or 'solo testo'}\n{text}\n---")
+        return "dry-run"
+
+    def first_comment(self, post_id, message):
+        print(f"[dry-run {self.tag}] Threads risposta: {message}")
 
 
 class DryRunInstagram:
@@ -85,11 +99,17 @@ def main(argv=None):
         token = os.environ.get(page["token_env"], "")
         return InstagramPublisher(page["instagram_account_id"], token)
 
+    def th_factory(page):
+        if args.dry_run:
+            return DryRunThreads(page["tag"])
+        token = os.environ.get(page.get("threads_token_env", ""), "")
+        return ThreadsPublisher(page["threads_user_id"], token)
+
     notify = None if args.dry_run else ntfy_notifier(os.environ.get("NTFY_TOPIC", ""))
     now = datetime.fromisoformat(args.now) if args.now else None
 
     results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify,
-                        ig_factory=ig_factory)
+                        ig_factory=ig_factory, th_factory=th_factory)
     if not results:
         print("Nessuna riga da pubblicare in questo ciclo")
     for tag, day, kind, outcome in results:

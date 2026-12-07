@@ -13,7 +13,8 @@
       "token_env": "FB_TOKEN_SDS",
       "ai_label": false,
       "nome": "Sangue delle Stelle",
-      "home_image": "/static/home/sds.jpg"
+      "home_image": "/static/home/sds.jpg",
+      "threads_token_env": "THREADS_TOKEN_SDS"
     },
     {
       "tag": "CdL",
@@ -33,7 +34,8 @@
         "RdX",
         "TfT",
         "Rde"
-      ]
+      ],
+      "threads_token_env": "THREADS_TOKEN_CDL"
     },
     {
       "tag": "RdP",
@@ -43,7 +45,8 @@
       "token_env": "FB_TOKEN_PROVA",
       "ai_label": false,
       "nome": "Racconti dal Profondo",
-      "home_image": "/static/home/pdp.jpg"
+      "home_image": "/static/home/pdp.jpg",
+      "threads_token_env": "THREADS_TOKEN_RDP"
     }
   ]
 }
