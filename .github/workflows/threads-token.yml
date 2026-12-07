@@ -22,6 +22,7 @@ jobs:
           THREADS_TOKEN_SDS: ${{ secrets.THREADS_TOKEN_SDS }}
           THREADS_TOKEN_CDL: ${{ secrets.THREADS_TOKEN_CDL }}
           THREADS_TOKEN_RDP: ${{ secrets.THREADS_TOKEN_RDP }}
+          THREADS_TOKEN_AC: ${{ secrets.THREADS_TOKEN_AC }}
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
         run: python -m pagine_agent.threads_token
       - name: Avviso se il rinnovo fallisce

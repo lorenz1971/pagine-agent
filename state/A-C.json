@@ -1,0 +1,28 @@
+{
+  "338:Testo:0": {
+    "error": "Orario superato di 75 min: saltato",
+    "status": "skipped"
+  },
+  "339:Post:0": {
+    "error": "Media mancante per Post giorno 339",
+    "status": "skipped"
+  },
+  "339:Testo:0": {
+    "error": "",
+    "last_attempt": "2026-12-05T18:50:55+00:00",
+    "post_id": "414252115415348_1774534851349320",
+    "status": "published"
+  },
+  "340:Video:0": {
+    "error": "",
+    "last_attempt": "2026-12-06T18:01:20+00:00",
+    "post_id": "414252115415348_1775790704557068",
+    "status": "published"
+  },
+  "341:Post:0": {
+    "error": "",
+    "last_attempt": "2026-12-07T21:50:46+00:00",
+    "post_id": "414252115415348_1777302087739263",
+    "status": "published"
+  }
+}

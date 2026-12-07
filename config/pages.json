@@ -47,6 +47,17 @@
       "nome": "Racconti dal Profondo",
       "home_image": "/static/home/pdp.jpg",
       "threads_token_env": "THREADS_TOKEN_RDP"
+    },
+    {
+      "tag": "A-C",
+      "page_id": "414252115415348",
+      "registry_file": "reg2026.csv",
+      "drive_folder_id": "1fLDgAhrPskL6cXQGOJuGxDHqQygoOO-u",
+      "token_env": "FB_TOKEN_AC",
+      "notify_env": "NTFY_TOPIC_AC",
+      "ai_label": false,
+      "nome": "Anna Cibotti",
+      "threads_token_env": "THREADS_TOKEN_AC"
     }
   ]
 }

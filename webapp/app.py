@@ -44,9 +44,10 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
-               guest_user=None, guest_password=None, uscite=None, events_for=None):
+               guest_user=None, guest_password=None, uscite=None, events_for=None, guest_pages=()):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
-    state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
+    state_store: oggetto con load(tag) e save(tag, state, sha, message).
+    guest_pages: se non vuoto, l'ospite vede solo queste pagine (es. Anna Cibotti su A-C)."""
     app = FastAPI(title="pagine-agent")
     app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
     security = HTTPBasic(auto_error=False)
@@ -82,16 +83,38 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         expected = session_signature(key, expires, role)
         return role if secrets.compare_digest(signature, expected) else None
 
+    guest_tags = {t for t in (guest_pages or ()) if t in by_tag}
+
+    def is_guest(request):
+        return getattr(request.state, "role", "admin") == "guest"
+
+    def visible_pages(request):
+        if is_guest(request) and guest_tags:
+            return [p for p in pages if p["tag"] in guest_tags]
+        return pages
+
+    def check_guest_scope(request):
+        """Con guest_pages l'ospite vede solo quelle pagine: ogni percorso tranne la home deve nominarne una."""
+        if not (is_guest(request) and guest_tags) or request.url.path == "/":
+            return
+        tag = request.path_params.get("tag") or request.query_params.get("tag", "")
+        if request.url.path == "/calendario" and not tag:
+            return  # il calendario senza tag apre la prima pagina visibile
+        if tag not in guest_tags:
+            raise HTTPException(status_code=403, detail="Questa pagina non è tra quelle che puoi vedere.")
+
     def require_auth(request: Request, credentials: HTTPBasicCredentials | None = Depends(security)):
         if credentials and credentials_ok(credentials.username, credentials.password):
             request.state.role = "admin"
             return
         if credentials and guest_ok(credentials.username, credentials.password):
             request.state.role = "guest"
+            check_guest_scope(request)
             return
         role = cookie_role(request)
         if role:
             request.state.role = role
+            check_guest_scope(request)
             return
         target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         raise HTTPException(status_code=303, headers={"Location": f"/login?next={quote(target)}"})
@@ -247,20 +270,21 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'</div></div></aside>')
 
     @app.get("/", response_class=HTMLResponse)
-    def home(_=Depends(require_auth)):
+    def home(request: Request, _=Depends(require_auth)):
         bands = "".join(
             f'<section class="band">'
             f'<a class="band-link" href="/p/{h(p["tag"])}">{h(p.get("nome", p["tag"]))}</a>'
             + (f'<img class="band-img" src="{h(p["home_image"])}" alt="{h(p.get("nome", p["tag"]))}">'
                if p.get("home_image") else '<div class="band-img band-empty"></div>')
             + '</section>'
-            for p in pages)
+            for p in visible_pages(request))
+        roll = "" if (is_guest(request) and guest_tags) else roll_html()
         logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
-        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll_html()}</div>{logout}')
+        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll}</div>{logout}')
 
     @app.get("/calendario", response_class=HTMLResponse)
     def calendar_view(request: Request, tag: str = "", _=Depends(require_auth)):
-        page = page_or_404(tag) if tag else pages[0]
+        page = page_or_404(tag) if tag else visible_pages(request)[0]
         tag = page["tag"]
         year = selected_year(page, request)
         header, rows, _md5 = load_registry(page, year)
@@ -283,7 +307,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         first = date(year, 1, 1)
         days_in_year = (date(year + 1, 1, 1) - first).days
         today_real = datetime.now(tz).date()
-        nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
+        nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in visible_pages(request))
         legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
                   'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
         body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav} &middot; <a href="/p/{h(tag)}/programmazioni">registro programmazioni</a></p>', f'<h2>{h(tag)} · {year}</h2>',
@@ -1360,6 +1384,7 @@ def from_environment():
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
                       guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
+                      guest_pages=[t.strip() for t in os.environ.get("GUEST_PAGES", "").split(",") if t.strip()],
                       media_for=media_for, uscite=uscite, events_for=events_for)
 
 
