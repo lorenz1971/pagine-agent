@@ -32,9 +32,11 @@ jobs:
           FB_TOKEN_SDS: ${{ secrets.FB_TOKEN_SDS }}
           FB_TOKEN_CDL: ${{ secrets.FB_TOKEN_CDL }}
           FB_TOKEN_PROVA: ${{ secrets.FB_TOKEN_PROVA }}
+          FB_TOKEN_AC: ${{ secrets.FB_TOKEN_AC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC_AC: ${{ secrets.NTFY_TOPIC_AC }}
         run: python -m pagine_agent
 
       - name: Salva lo stato
@@ -49,3 +51,28 @@ jobs:
             git pull --rebase
             git push
           fi
+
+  # Agente di Roberta Pazzagli (SdV): repo separato sul suo account GitHub.
+  # Prima stava in pagine-agent-ac; ora parte da qui a ogni giro.
+  # Serve il secret SDV_DISPATCH: token fine-grained creato da Roberta,
+  # solo sul repo infosdv65/Sentiero-delle-Voci, permesso Actions: read and write.
+  # Finché il secret manca, questo job non fa nulla.
+  sveglia-sdv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Avvia agente SdV (Roberta)
+        env:
+          TOKEN: ${{ secrets.SDV_DISPATCH }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "Secret SDV_DISPATCH mancante: agente SdV non avviato"
+            exit 0
+          fi
+          code=$(curl -s -o /tmp/out-sdv -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/infosdv65/Sentiero-delle-Voci/actions/workflows/publish.yml/dispatches \
+            -d '{"ref":"main"}')
+          echo "Risposta GitHub: $code"
+          if [ "$code" != "204" ]; then cat /tmp/out-sdv; exit 1; fi

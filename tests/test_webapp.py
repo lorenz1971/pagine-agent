@@ -504,3 +504,54 @@ def test_calendar_shows_iso_week_number_on_each_row(client):
     assert response.status_code == 200
     assert '<th class="wk">1</th>' in response.text
     assert '<th class="wk">49</th>' in response.text
+
+
+
+# ---- ospite limitato a una pagina (GUEST_PAGES, es. Anna Cibotti su A-C) ----
+
+@pytest.fixture
+def scoped_guest():
+    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+    state = FakeState()
+    pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x", "nome": "Sangue delle Stelle"},
+             {"tag": "A-C", "registry_file": "reg2026.csv", "drive_folder_id": "y", "nome": "Anna Cibotti"}]
+    app = create_app(pages, lambda page: registry, state, timezone="Europe/Rome",
+                     auth_user="lorenzo", auth_password="segreta",
+                     guest_user="ospite", guest_password="visita", guest_pages=["A-C"])
+    tc = TestClient(app)
+    tc.registry = registry
+    tc.guest = {"Authorization": "Basic " + base64.b64encode(b"ospite:visita").decode()}
+    return tc
+
+
+def test_scoped_guest_sees_only_her_page(scoped_guest):
+    h = scoped_guest.guest
+    assert scoped_guest.get("/p/A-C?giorno=330", headers=h, follow_redirects=False).status_code == 200
+    assert scoped_guest.get("/p/SdS?giorno=330", headers=h, follow_redirects=False).status_code == 403
+    assert scoped_guest.get("/calendario?tag=SdS", headers=h, follow_redirects=False).status_code == 403
+    home = scoped_guest.get("/", headers=h, follow_redirects=False)
+    assert home.status_code == 200 and "Anna Cibotti" in home.text and "Sangue delle Stelle" not in home.text
+    cal = scoped_guest.get("/calendario", headers=h, follow_redirects=False)
+    assert cal.status_code == 200 and "A-C" in cal.text and "?tag=SdS" not in cal.text
+
+
+def test_scoped_guest_cannot_write(scoped_guest):
+    before = scoped_guest.registry.text
+    r = scoped_guest.post("/p/A-C/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                          headers=scoped_guest.guest, follow_redirects=False)
+    assert r.status_code == 403 and scoped_guest.registry.text == before
+
+
+def test_scoped_guest_login_cookie(scoped_guest):
+    response = scoped_guest.post("/login", data={"username": "ospite", "password": "visita",
+                                                 "next": "/p/A-C?giorno=330"}, follow_redirects=False)
+    cookie = response.headers["set-cookie"].split("pa_session=")[1].split(";")[0]
+    jar = {"Cookie": f"pa_session={cookie}"}
+    assert scoped_guest.get("/p/A-C?giorno=330", headers=jar, follow_redirects=False).status_code == 200
+    assert scoped_guest.get("/p/SdS?giorno=330", headers=jar, follow_redirects=False).status_code == 403
+
+
+def test_admin_sees_all_with_scoped_guest(scoped_guest):
+    admin = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
+    home = scoped_guest.get("/", headers=admin, follow_redirects=False)
+    assert "Anna Cibotti" in home.text and "Sangue delle Stelle" in home.text
