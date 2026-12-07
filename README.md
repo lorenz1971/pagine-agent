@@ -36,6 +36,6 @@ Gestione di approvazioni, testi, orari e stato dei post, da browser.
 
 - Avvio: `uvicorn webapp.app:app --host 0.0.0.0 --port $PORT` (su Render o Fly.io).
 - Variabili d'ambiente: `APP_USER`, `APP_PASSWORD`, `GDRIVE_SA_JSON` (con permesso di scrittura sulle cartelle Drive), `GITHUB_TOKEN` (token fine-grained, solo contenuti di questo repository), `GITHUB_REPO` (`lorenz1971/pagine-agent`).
-- Lettore di una sola pagina (es. Anna Cibotti): `READER_USER`, `READER_PASSWORD`, `READER_PAGES` (`A-C`). Vede solo quella pagina, in sola lettura.
+- Ospite in sola lettura: `GUEST_USER`, `GUEST_PASSWORD`. Con `GUEST_PAGES` (es. `A-C`) l'ospite vede solo quelle pagine (accesso di Anna Cibotti).
 - Il registro su Drive è la fonte unica per approvazioni, testi e orari. La copia su OneDrive non va più modificata a mano.
 - Se due modifiche arrivano insieme, la web app rifiuta la seconda con un errore "ricarica la pagina".
