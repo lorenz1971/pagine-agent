@@ -1,7 +1,8 @@
 """Entry point: python -m pagine_agent [--only SdS] [--dry-run] [--local-root DIR --now ISO]
 
 Variabili d'ambiente (GitHub Secrets in produzione):
-  FB_TOKEN_SDS, FB_TOKEN_CDL   token di Pagina (uno per pagina; nomi in config/pages.json)
+  FB_TOKEN_SDS, FB_TOKEN_CDL, FB_TOKEN_PROVA, FB_TOKEN_AC   token di Pagina (nomi in config/pages.json)
+  NTFY_TOPIC                   avvisi ntfy; una pagina può avere il suo topic con "notify_env"
   GDRIVE_SA_JSON               chiave JSON del service account Google Drive
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   avvisi (opzionali)
 """
@@ -24,7 +25,7 @@ class DryRunFacebook:
     def __init__(self, tag):
         self.tag = tag
 
-    def publish(self, text, images=(), video=None):
+    def publish(self, text, images=(), video=None, ai_label=False):
         media = video or (images[0] if images else "solo testo")
         print(f"[dry-run {self.tag}] pubblicherei: {media}\n{text}\n---")
         return "dry-run"
@@ -85,11 +86,30 @@ def main(argv=None):
         token = os.environ.get(page["token_env"], "")
         return InstagramPublisher(page["instagram_account_id"], token)
 
-    notify = None if args.dry_run else ntfy_notifier(os.environ.get("NTFY_TOPIC", ""))
+    def notify_for(page):
+        """Avvisi ntfy: topic della pagina (notify_env in config) oppure quello comune NTFY_TOPIC."""
+        if args.dry_run:
+            return None
+        topic = os.environ.get(page.get("notify_env", ""), "") or os.environ.get("NTFY_TOPIC", "")
+        return ntfy_notifier(topic)
+
     now = datetime.fromisoformat(args.now) if args.now else None
 
-    results = run_cycle(config, pages, sources, fb_factory, now=now, notify=notify,
-                        ig_factory=ig_factory)
+    # Una pagina alla volta: se una (es. cartella Drive non condivisa) va in errore,
+    # le altre pubblicano lo stesso e il loro stato viene salvato.
+    results = []
+    for page in pages:
+        notify = notify_for(page)
+        try:
+            results += run_cycle(config, [page], sources, fb_factory, now=now, notify=notify,
+                                 ig_factory=ig_factory)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[{page['tag']}] ERRORE nel ciclo: {exc!r}")
+            if notify:
+                try:
+                    notify(f"[{page['tag']}] ERRORE nel ciclo: {exc}")
+                except Exception as alert_exc:  # noqa: BLE001
+                    print(f"avviso non inviato: {alert_exc}")
     if not results:
         print("Nessuna riga da pubblicare in questo ciclo")
     for tag, day, kind, outcome in results:

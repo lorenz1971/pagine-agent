@@ -44,9 +44,11 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
-               guest_user=None, guest_password=None, uscite=None, events_for=None):
+               guest_user=None, guest_password=None, uscite=None, events_for=None,
+               reader_user=None, reader_password=None, reader_pages=()):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
-    state_store: oggetto con load(tag) e save(tag, state, sha, message)."""
+    state_store: oggetto con load(tag) e save(tag, state, sha, message).
+    reader_*: accesso di sola lettura limitato alle pagine reader_pages (es. Anna su A-C)."""
     app = FastAPI(title="pagine-agent")
     app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
     security = HTTPBasic(auto_error=False)
@@ -67,20 +69,48 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         ok_pass = secrets.compare_digest(password.encode(), guest_password.encode())
         return ok_user and ok_pass
 
+    reader_tags = {t for t in (reader_pages or ()) if t in by_tag}
+
+    def reader_ok(username, password):
+        if not (reader_user and reader_password and reader_tags):
+            return False
+        ok_user = secrets.compare_digest(username.encode(), reader_user.encode())
+        ok_pass = secrets.compare_digest(password.encode(), reader_password.encode())
+        return ok_user and ok_pass
+
+    ROLE_PREFIX = {"g": "guest", "r": "reader"}
+    ROLE_KEY = {"admin": lambda: auth_password, "guest": lambda: guest_password,
+                "reader": lambda: reader_password}
+
     def cookie_role(request):
-        """'admin', 'guest' oppure None, dal cookie di sessione firmato."""
+        """'admin', 'guest', 'reader' oppure None, dal cookie di sessione firmato."""
         raw = request.cookies.get(SESSION_COOKIE, "")
         if "." not in raw:
             return None
         head, signature = raw.rsplit(".", 1)
-        role, expires = ("guest", head[1:]) if head.startswith("g") else ("admin", head)
+        if head[:1] in ROLE_PREFIX:
+            role, expires = ROLE_PREFIX[head[:1]], head[1:]
+        else:
+            role, expires = "admin", head
         if not expires.isdigit() or int(expires) < int(time.time()):
             return None
-        key = guest_password if role == "guest" else auth_password
+        if role == "reader" and not reader_tags:
+            return None
+        key = ROLE_KEY[role]()
         if not key:
             return None
         expected = session_signature(key, expires, role)
         return role if secrets.compare_digest(signature, expected) else None
+
+    def check_reader_scope(request):
+        """Il lettore vede solo le sue pagine: ogni percorso tranne la home deve nominarne una."""
+        if request.state.role != "reader" or request.url.path == "/":
+            return
+        tag = request.path_params.get("tag") or request.query_params.get("tag", "")
+        if request.url.path == "/calendario" and not tag:
+            return  # il calendario senza tag apre la prima pagina visibile
+        if tag not in reader_tags:
+            raise HTTPException(status_code=403, detail="Questa pagina non è tra quelle che puoi vedere.")
 
     def require_auth(request: Request, credentials: HTTPBasicCredentials | None = Depends(security)):
         if credentials and credentials_ok(credentials.username, credentials.password):
@@ -89,15 +119,28 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         if credentials and guest_ok(credentials.username, credentials.password):
             request.state.role = "guest"
             return
+        if credentials and reader_ok(credentials.username, credentials.password):
+            request.state.role = "reader"
+            check_reader_scope(request)
+            return
         role = cookie_role(request)
         if role:
             request.state.role = role
+            check_reader_scope(request)
             return
         target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         raise HTTPException(status_code=303, headers={"Location": f"/login?next={quote(target)}"})
 
+    def read_only(request):
+        return getattr(request.state, "role", "admin") in ("guest", "reader")
+
+    def visible_pages(request):
+        if getattr(request.state, "role", "admin") == "reader":
+            return [p for p in pages if p["tag"] in reader_tags]
+        return pages
+
     def require_write(request: Request, _=Depends(require_auth)):
-        if getattr(request.state, "role", "admin") == "guest":
+        if read_only(request):
             raise HTTPException(status_code=403, detail="Accesso di sola lettura: non puoi modificare nulla.")
 
     @app.get("/login", response_class=HTMLResponse)
@@ -111,14 +154,16 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             role = "admin"
         elif guest_ok(username, password):
             role = "guest"
+        elif reader_ok(username, password):
+            role = "reader"
         else:
             return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati."), music=False),
                                 status_code=401)
         days = 30 if remember else None
         lifetime = 30 * 24 * 3600 if remember else 12 * 3600
         expires = str(int(time.time()) + lifetime)
-        key = auth_password if role == "admin" else guest_password
-        head = expires if role == "admin" else "g" + expires
+        key = ROLE_KEY[role]()
+        head = {"admin": "", "guest": "g", "reader": "r"}[role] + expires
         response = RedirectResponse(safe_next(next_url), status_code=303)
         response.set_cookie(SESSION_COOKIE, f"{head}.{session_signature(key, expires, role)}",
                             httponly=True, secure=True, samesite="lax",
@@ -247,20 +292,21 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 f'</div></div></aside>')
 
     @app.get("/", response_class=HTMLResponse)
-    def home(_=Depends(require_auth)):
+    def home(request: Request, _=Depends(require_auth)):
         bands = "".join(
             f'<section class="band">'
             f'<a class="band-link" href="/p/{h(p["tag"])}">{h(p.get("nome", p["tag"]))}</a>'
             + (f'<img class="band-img" src="{h(p["home_image"])}" alt="{h(p.get("nome", p["tag"]))}">'
                if p.get("home_image") else '<div class="band-img band-empty"></div>')
             + '</section>'
-            for p in pages)
+            for p in visible_pages(request))
+        roll = "" if getattr(request.state, "role", "admin") == "reader" else roll_html()
         logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
-        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll_html()}</div>{logout}')
+        return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll}</div>{logout}')
 
     @app.get("/calendario", response_class=HTMLResponse)
     def calendar_view(request: Request, tag: str = "", _=Depends(require_auth)):
-        page = page_or_404(tag) if tag else pages[0]
+        page = page_or_404(tag) if tag else visible_pages(request)[0]
         tag = page["tag"]
         year = selected_year(page, request)
         header, rows, _md5 = load_registry(page, year)
@@ -283,7 +329,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         first = date(year, 1, 1)
         days_in_year = (date(year + 1, 1, 1) - first).days
         today_real = datetime.now(tz).date()
-        nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in pages)
+        nav = " ".join(f'<a href="/calendario?tag={h(p["tag"])}">{h(p["tag"])}</a>' for p in visible_pages(request))
         legend = ('<p>verde = tutti pubblicati · rosso = almeno un fallito · '
                   'giallo = approvato, in attesa · bianco = da approvare · contorno blu = oggi</p>')
         body = [f'<p><a href="/">&#8962; Home</a> &middot; {nav} &middot; <a href="/p/{h(tag)}/programmazioni">registro programmazioni</a></p>', f'<h2>{h(tag)} · {year}</h2>',
@@ -348,7 +394,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     def events_view(tag: str, request: Request, _=Depends(require_auth)):
         page = page_or_404(tag)
         header, rows, _md5 = events_grid(page)
-        can_write = getattr(request.state, "role", "admin") != "guest"
+        can_write = not read_only(request)
         head_html = "".join(f"<th>{h(c)}</th>" for c in header) + ("<th>azioni</th>" if can_write else "")
         confirm_js = "return confirm('Eliminare questa riga?')"
         body_rows = []
@@ -625,7 +671,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         page = page_or_404(tag)
         year = selected_year(page, request)
         header, rows, _md5 = load_registry(page, year)
-        can_write = getattr(request.state, "role", "admin") != "guest" and year == active_year(page)
+        can_write = not read_only(request) and year == active_year(page)
         head_html = "".join(f"<th>{h(c)}</th>" for c in header) + ("<th>azioni</th>" if can_write else "")
         confirm_js = "return confirm('Eliminare questa riga?')"
         body_rows = []
@@ -738,7 +784,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                 raise HTTPException(status_code=400, detail="Settimana non valida per l'anno")
         is_active = year == active_year(page)
         day = giorno or (today() if is_active else 1)
-        can_write = getattr(request.state, "role", "admin") != "guest" and is_active
+        can_write = not read_only(request) and is_active
         header, rows, sha_md5 = load_registry(page, year)
         if is_active:
             state, _sha = state_store.load(tag)
@@ -1360,6 +1406,8 @@ def from_environment():
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
                       guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
+                      reader_user=os.environ.get("READER_USER"), reader_password=os.environ.get("READER_PASSWORD"),
+                      reader_pages=[t.strip() for t in os.environ.get("READER_PAGES", "").split(",") if t.strip()],
                       media_for=media_for, uscite=uscite, events_for=events_for)
 
 

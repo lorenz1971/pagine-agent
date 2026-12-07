@@ -504,3 +504,54 @@ def test_calendar_shows_iso_week_number_on_each_row(client):
     assert response.status_code == 200
     assert '<th class="wk">1</th>' in response.text
     assert '<th class="wk">49</th>' in response.text
+
+
+# ---- lettore limitato a una pagina (es. Anna Cibotti su A-C) ----------------
+
+@pytest.fixture
+def reader_client():
+    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+    state = FakeState()
+    pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x", "nome": "Sangue delle Stelle"},
+             {"tag": "A-C", "registry_file": "reg2026.csv", "drive_folder_id": "y", "nome": "Anna Cibotti"}]
+    app = create_app(pages, lambda page: registry, state, timezone="Europe/Rome",
+                     auth_user="lorenzo", auth_password="segreta",
+                     reader_user="anna", reader_password="lettura", reader_pages=["A-C"])
+    tc = TestClient(app)
+    tc.registry = registry
+    tc.reader = {"Authorization": "Basic " + base64.b64encode(b"anna:lettura").decode()}
+    return tc
+
+
+def test_reader_sees_only_her_page(reader_client):
+    h = reader_client.reader
+    assert reader_client.get("/p/A-C?giorno=330", headers=h, follow_redirects=False).status_code == 200
+    assert reader_client.get("/p/SdS?giorno=330", headers=h, follow_redirects=False).status_code == 403
+    assert reader_client.get("/calendario?tag=SdS", headers=h, follow_redirects=False).status_code == 403
+    home = reader_client.get("/", headers=h, follow_redirects=False)
+    assert home.status_code == 200 and "Anna Cibotti" in home.text and "Sangue delle Stelle" not in home.text
+    cal = reader_client.get("/calendario", headers=h, follow_redirects=False)
+    assert cal.status_code == 200 and "A-C" in cal.text and "?tag=SdS" not in cal.text
+
+
+def test_reader_cannot_write(reader_client):
+    before = reader_client.registry.text
+    r = reader_client.post("/p/A-C/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                           headers=reader_client.reader, follow_redirects=False)
+    assert r.status_code == 403 and reader_client.registry.text == before
+
+
+def test_reader_login_cookie(reader_client):
+    response = reader_client.post("/login", data={"username": "anna", "password": "lettura",
+                                                  "next": "/p/A-C?giorno=330"}, follow_redirects=False)
+    cookie = response.headers["set-cookie"].split("pa_session=")[1].split(";")[0]
+    assert cookie.startswith("r")
+    jar = {"Cookie": f"pa_session={cookie}"}
+    assert reader_client.get("/p/A-C?giorno=330", headers=jar, follow_redirects=False).status_code == 200
+    assert reader_client.get("/p/SdS?giorno=330", headers=jar, follow_redirects=False).status_code == 403
+
+
+def test_admin_sees_all_with_reader_configured(reader_client):
+    admin = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
+    home = reader_client.get("/", headers=admin, follow_redirects=False)
+    assert "Anna Cibotti" in home.text and "Sangue delle Stelle" in home.text
