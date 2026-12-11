@@ -4,6 +4,7 @@ Variabili d'ambiente (GitHub Secrets in produzione):
   FB_TOKEN_SDS, FB_TOKEN_CDL, FB_TOKEN_PROVA, FB_TOKEN_AC   token di Pagina (nomi in config/pages.json)
   NTFY_TOPIC                   avvisi ntfy; una pagina può avere il suo topic con "notify_env"
   GDRIVE_SA_JSON               chiave JSON del service account Google Drive
+  THREADS_TOKEN_<TAG>           token utente Threads (nome in threads_token_env, facoltativo)
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   avvisi (opzionali)
 """
 import argparse
@@ -15,6 +16,7 @@ from datetime import datetime
 
 from .facebook import FacebookPage
 from .instagram import InstagramPublisher
+from .threads import ThreadsPublisher
 from .media import LocalSource
 from .runner import ntfy_notifier, run_cycle
 
@@ -32,6 +34,18 @@ class DryRunFacebook:
 
     def first_comment(self, post_id, message):
         print(f"[dry-run {self.tag}] primo commento: {message}")
+
+
+class DryRunThreads:
+    def __init__(self, tag):
+        self.tag = tag
+
+    def publish(self, text, image_url=None):
+        print(f"[dry-run {self.tag}] Threads: pubblicherei {image_url or 'solo testo'}\n{text}\n---")
+        return "dry-run"
+
+    def first_comment(self, post_id, message):
+        print(f"[dry-run {self.tag}] Threads risposta: {message}")
 
 
 class DryRunInstagram:
@@ -86,6 +100,12 @@ def main(argv=None):
         token = os.environ.get(page["token_env"], "")
         return InstagramPublisher(page["instagram_account_id"], token)
 
+    def th_factory(page):
+        if args.dry_run:
+            return DryRunThreads(page["tag"])
+        token = os.environ.get(page.get("threads_token_env", ""), "")
+        return ThreadsPublisher(page["threads_user_id"], token)
+
     def notify_for(page):
         """Avvisi ntfy: topic della pagina (notify_env in config) oppure quello comune NTFY_TOPIC."""
         if args.dry_run:
@@ -102,7 +122,7 @@ def main(argv=None):
         notify = notify_for(page)
         try:
             results += run_cycle(config, [page], sources, fb_factory, now=now, notify=notify,
-                                 ig_factory=ig_factory)
+                                 ig_factory=ig_factory, th_factory=th_factory)
         except Exception as exc:  # noqa: BLE001
             print(f"[{page['tag']}] ERRORE nel ciclo: {exc!r}")
             if notify:

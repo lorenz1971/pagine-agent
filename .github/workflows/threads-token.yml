@@ -1,0 +1,35 @@
+name: threads-token
+
+# Rinnova i token Threads (durano 60 giorni) ogni lunedì e aggiorna i secret.
+# Le pagine senza token Threads vengono saltate.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pynacl
+      - name: Rinnovo token
+        env:
+          THREADS_TOKEN_SDS: ${{ secrets.THREADS_TOKEN_SDS }}
+          THREADS_TOKEN_CDL: ${{ secrets.THREADS_TOKEN_CDL }}
+          THREADS_TOKEN_RDP: ${{ secrets.THREADS_TOKEN_RDP }}
+          THREADS_TOKEN_AC: ${{ secrets.THREADS_TOKEN_AC }}
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+        run: python -m pagine_agent.threads_token
+      - name: Avviso se il rinnovo fallisce
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          if [ -n "$NTFY_TOPIC" ]; then
+            curl -s -d "[pagine-agent] Rinnovo del token Threads FALLITO: vedi il log del workflow threads-token e rigenera il token prima che scada" "https://ntfy.sh/$NTFY_TOPIC"
+          fi

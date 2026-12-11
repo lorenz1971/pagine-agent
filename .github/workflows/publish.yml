@@ -33,6 +33,10 @@ jobs:
           FB_TOKEN_CDL: ${{ secrets.FB_TOKEN_CDL }}
           FB_TOKEN_PROVA: ${{ secrets.FB_TOKEN_PROVA }}
           FB_TOKEN_AC: ${{ secrets.FB_TOKEN_AC }}
+          THREADS_TOKEN_SDS: ${{ secrets.THREADS_TOKEN_SDS }}
+          THREADS_TOKEN_CDL: ${{ secrets.THREADS_TOKEN_CDL }}
+          THREADS_TOKEN_RDP: ${{ secrets.THREADS_TOKEN_RDP }}
+          THREADS_TOKEN_AC: ${{ secrets.THREADS_TOKEN_AC }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
