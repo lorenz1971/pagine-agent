@@ -46,5 +46,11 @@
   "347:Video:0": {
     "error": "Media mancante per Video giorno 347",
     "status": "skipped"
+  },
+  "348:Post:0": {
+    "error": "",
+    "last_attempt": "2026-12-14T21:20:59+00:00",
+    "post_id": "414252115415348_1786822080120597",
+    "status": "published"
   }
 }
