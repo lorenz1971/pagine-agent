@@ -9,6 +9,9 @@ Configurazione (variabili d'ambiente):
   GDRIVE_SA_JSON                  service account con accesso in scrittura alle cartelle Drive
   GITHUB_TOKEN                    token fine-grained, solo contenuti del repository pagine-agent
   GITHUB_REPO                     es. lorenz1971/pagine-agent
+  <state_token_env>               per le pagine con "state_repo" in config (agente in un altro
+                                  repository, es. SdV): token con Contenuti in lettura e scrittura
+                                  su quel repository (es. GITHUB_TOKEN_SDV)
 """
 import csv
 import hashlib
@@ -1363,12 +1366,20 @@ def error_page(message, tag, giorno, status_code=409):
 def from_environment():
     """Costruisce l'app leggendo config/pages.json e le variabili d'ambiente."""
     import json
-    from webapp.stores import DriveMedia, DriveRegistry, GitHubState, drive_service
+    from webapp.stores import DriveMedia, DriveRegistry, GitHubState, RoutedState, drive_service
 
     with open("config/pages.json", encoding="utf-8") as handle:
         config = json.load(handle)
     service = drive_service(os.environ["GDRIVE_SA_JSON"])
-    state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
+    default_state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
+    external = {}
+    for page in config["pages"]:
+        if page.get("state_repo"):
+            token = os.environ.get(page.get("state_token_env", ""), "")
+            if not token:
+                print(f"[{page['tag']}] manca {page.get('state_token_env')}: stato non leggibile")
+            external[page["tag"]] = GitHubState(token, page["state_repo"])
+    state = RoutedState(default_state, external)
     from webapp.pubblicazioni import PubblicazioniSource
     uscite = PubblicazioniSource(service, config["pubblicazioni_file_id"]).get
 

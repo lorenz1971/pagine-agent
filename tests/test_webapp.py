@@ -555,3 +555,25 @@ def test_admin_sees_all_with_scoped_guest(scoped_guest):
     admin = {"Authorization": "Basic " + base64.b64encode(b"lorenzo:segreta").decode()}
     home = scoped_guest.get("/", headers=admin, follow_redirects=False)
     assert "Anna Cibotti" in home.text and "Sangue delle Stelle" in home.text
+
+
+def test_routed_state_usa_il_repository_della_pagina():
+    from webapp.stores import RoutedState
+
+    class Fake:
+        def __init__(self, name):
+            self.name, self.saved = name, []
+
+        def load(self, tag):
+            return {"da": self.name}, "sha"
+
+        def save(self, tag, state, sha, message):
+            self.saved.append(tag)
+
+    comune, roberta = Fake("comune"), Fake("roberta")
+    router = RoutedState(comune, {"SdV": roberta})
+    assert router.load("SdV")[0] == {"da": "roberta"}
+    assert router.load("CdL")[0] == {"da": "comune"}
+    router.save("SdV", {}, "sha", "msg")
+    router.save("CdL", {}, "sha", "msg")
+    assert roberta.saved == ["SdV"] and comune.saved == ["CdL"]

@@ -54,6 +54,17 @@
       "notify_env": "NTFY_TOPIC_AC",
       "ai_label": false,
       "nome": "Anna Cibotti"
+    },
+    {
+      "tag": "SdV",
+      "page_id": "1370530806134845",
+      "registry_file": "reg2026.csv",
+      "drive_folder_id": "1NdKISo_9k9QhFiUEKMVgwUe2vEdIzbS0",
+      "token_env": "FB_TOKEN_SDV",
+      "state_repo": "infosdv65/Sentiero-delle-Voci",
+      "state_token_env": "GITHUB_TOKEN_SDV",
+      "ai_label": false,
+      "nome": "Il Sentiero delle Voci (Roberta Pazzagli)"
     }
   ]
 }
