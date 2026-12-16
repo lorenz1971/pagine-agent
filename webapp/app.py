@@ -6,6 +6,8 @@ riprovare, saltare o segnare come pubblicato. Accesso con utente e password (HTT
 Configurazione (variabili d'ambiente):
   APP_USER, APP_PASSWORD          accesso alla web app (completo)
   GUEST_USER, GUEST_PASSWORD      accesso di sola lettura (opzionale)
+  <drive_sa_env>                  per le pagine con "drive_sa_env" in config: chiave JSON del service
+                                  account che vede già la loro cartella Drive (es. GDRIVE_SA_JSON_SDV)
   OSPITI_JSON                     altri ospiti in sola lettura, ognuno con le sue pagine, es.
                                   [{"user": "roberta", "password": "...", "pages": ["SdV"]}]
   GDRIVE_SA_JSON                  service account con accesso in scrittura alle cartelle Drive
@@ -1400,6 +1402,16 @@ def from_environment():
     with open("config/pages.json", encoding="utf-8") as handle:
         config = json.load(handle)
     service = drive_service(os.environ["GDRIVE_SA_JSON"])
+    # una pagina con "drive_sa_env" usa il service account del suo agente (es. quello di Roberta):
+    # così non serve condividere la sua cartella Drive con il service account di questo portale
+    services = {}
+    for page in config["pages"]:
+        env = page.get("drive_sa_env")
+        if env and os.environ.get(env):
+            services[page["tag"]] = drive_service(os.environ[env])
+
+    def service_for(page):
+        return services.get(page["tag"], service)
     default_state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
     external = {}
     for page in config["pages"]:
@@ -1413,13 +1425,13 @@ def from_environment():
     uscite = PubblicazioniSource(service, config["pubblicazioni_file_id"]).get
 
     def registry_for(page, file_name=None):
-        return DriveRegistry(service, page["drive_folder_id"], file_name or page["registry_file"])
+        return DriveRegistry(service_for(page), page["drive_folder_id"], file_name or page["registry_file"])
 
     def events_for(page):
-        return DriveRegistry(service, page["drive_folder_id"], "eventi.csv")
+        return DriveRegistry(service_for(page), page["drive_folder_id"], "eventi.csv")
 
     def media_for(page):
-        return DriveMedia(service, page["drive_folder_id"])
+        return DriveMedia(service_for(page), page["drive_folder_id"])
 
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),

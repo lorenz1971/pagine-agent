@@ -64,7 +64,8 @@
       "state_repo": "infosdv65/Sentiero-delle-Voci",
       "state_token_env": "GITHUB_TOKEN_SDV",
       "ai_label": false,
-      "nome": "Il Sentiero delle Voci (Roberta Pazzagli)"
+      "nome": "Il Sentiero delle Voci (Roberta Pazzagli)",
+      "drive_sa_env": "GDRIVE_SA_JSON_SDV"
     }
   ]
 }
