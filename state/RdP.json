@@ -6,5 +6,10 @@
   "333:Post:0": {
     "error": "Orario superato di 48 min: saltato",
     "status": "skipped"
+  },
+  "350:Post:0": {
+    "error": "Facebook API 400: {\"error\":{\"message\":\"(#100) The global id 61594977069107 is not allowed for this call\",\"type\":\"OAuthException\",\"code\":100,\"fbtrace_id\":\"AnLBY2qGutG5K7K4TJkdYjM\"}}",
+    "last_attempt": "2026-12-16T14:11:06+00:00",
+    "status": "failed"
   }
 }
