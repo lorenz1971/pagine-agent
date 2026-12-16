@@ -577,3 +577,45 @@ def test_routed_state_usa_il_repository_della_pagina():
     router.save("SdV", {}, "sha", "msg")
     router.save("CdL", {}, "sha", "msg")
     assert roberta.saved == ["SdV"] and comune.saved == ["CdL"]
+
+
+# ---- più ospiti, ognuno con le sue pagine (OSPITI_JSON, es. Roberta solo su SdV) ----
+
+@pytest.fixture
+def two_guests():
+    registry = FakeRegistry(_csv([_row("Post", "19:00", testo="Testo A", approvato="sì")]))
+    pages = [{"tag": "SdS", "registry_file": "reg2026.csv", "drive_folder_id": "x", "nome": "Sangue delle Stelle"},
+             {"tag": "SdV", "registry_file": "reg2026.csv", "drive_folder_id": "y", "nome": "Sentiero delle Voci"}]
+    app = create_app(pages, lambda page: registry, FakeState(), timezone="Europe/Rome",
+                     auth_user="lorenzo", auth_password="segreta",
+                     guest_user="anna", guest_password="visita",
+                     extra_guests=[{"user": "roberta", "password": "ortolano", "pages": ["SdV"]}])
+    tc = TestClient(app)
+    tc.registry = registry
+    return tc
+
+
+def test_second_guest_sees_only_her_page_and_reads_only(two_guests):
+    h = {"Authorization": "Basic " + base64.b64encode(b"roberta:ortolano").decode()}
+    assert two_guests.get("/p/SdV?giorno=330", headers=h, follow_redirects=False).status_code == 200
+    assert two_guests.get("/p/SdS?giorno=330", headers=h, follow_redirects=False).status_code == 403
+    before = two_guests.registry.text
+    r = two_guests.post("/p/SdV/approva", data={"index": "1", "valore": "no", "giorno": "330"},
+                        headers=h, follow_redirects=False)
+    assert r.status_code == 403 and two_guests.registry.text == before
+    # il primo ospite (senza GUEST_PAGES) vede ancora tutto
+    anna = {"Authorization": "Basic " + base64.b64encode(b"anna:visita").decode()}
+    assert two_guests.get("/p/SdS?giorno=330", headers=anna, follow_redirects=False).status_code == 200
+
+
+def test_second_guest_cookie_keeps_her_scope(two_guests):
+    response = two_guests.post("/login", data={"username": "roberta", "password": "ortolano",
+                                               "next": "/p/SdV?giorno=330"}, follow_redirects=False)
+    cookie = response.headers["set-cookie"].split("pa_session=")[1].split(";")[0]
+    jar = {"Cookie": f"pa_session={cookie}"}
+    assert two_guests.get("/p/SdV?giorno=330", headers=jar, follow_redirects=False).status_code == 200
+    assert two_guests.get("/p/SdS?giorno=330", headers=jar, follow_redirects=False).status_code == 403
+    # un cookie con l'indice cambiato non vale
+    forged = cookie.replace("g1-", "g0-", 1)
+    assert two_guests.get("/p/SdS?giorno=330", headers={"Cookie": f"pa_session={forged}"},
+                          follow_redirects=False).status_code == 303
