@@ -102,6 +102,24 @@ class GitHubState:
         self._request("PUT", f"state/{tag}.json", payload)
 
 
+class RoutedState:
+    """Stato per pagina: le pagine con "state_repo" in config leggono e scrivono lo stato
+    nel repository del loro agente (es. SdV di Roberta), le altre nel repository comune."""
+
+    def __init__(self, default, per_tag=None):
+        self.default = default
+        self.per_tag = dict(per_tag or {})
+
+    def _store(self, tag):
+        return self.per_tag.get(tag, self.default)
+
+    def load(self, tag):
+        return self._store(tag).load(tag)
+
+    def save(self, tag, state, sha, message):
+        return self._store(tag).save(tag, state, sha, message)
+
+
 class DriveMedia:
     """Cartelle Images/Video della pagina su Drive: elenco dei file e download."""
 

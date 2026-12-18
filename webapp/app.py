@@ -6,9 +6,16 @@ riprovare, saltare o segnare come pubblicato. Accesso con utente e password (HTT
 Configurazione (variabili d'ambiente):
   APP_USER, APP_PASSWORD          accesso alla web app (completo)
   GUEST_USER, GUEST_PASSWORD      accesso di sola lettura (opzionale)
+  <drive_sa_env>                  per le pagine con "drive_sa_env" in config: chiave JSON del service
+                                  account che vede già la loro cartella Drive (es. GDRIVE_SA_JSON_SDV)
+  OSPITI_JSON                     altri ospiti in sola lettura, ognuno con le sue pagine, es.
+                                  [{"user": "roberta", "password": "...", "pages": ["SdV"]}]
   GDRIVE_SA_JSON                  service account con accesso in scrittura alle cartelle Drive
   GITHUB_TOKEN                    token fine-grained, solo contenuti del repository pagine-agent
   GITHUB_REPO                     es. lorenz1971/pagine-agent
+  <state_token_env>               per le pagine con "state_repo" in config (agente in un altro
+                                  repository, es. SdV): token con Contenuti in lettura e scrittura
+                                  su quel repository (es. GITHUB_TOKEN_SDV)
 """
 import csv
 import hashlib
@@ -44,10 +51,12 @@ UPLOAD_FOLDERS = {"Post": ("Images", {".jpg": "image/jpeg", ".jpeg": "image/jpeg
 
 def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                calendar_year=2026, auth_user=None, auth_password=None, media_for=None,
-               guest_user=None, guest_password=None, uscite=None, events_for=None, guest_pages=()):
+               guest_user=None, guest_password=None, uscite=None, events_for=None, guest_pages=(),
+               extra_guests=()):
     """pages: [{tag, registry_file, ...}]. registry_for(page) -> store con load()/save().
     state_store: oggetto con load(tag) e save(tag, state, sha, message).
-    guest_pages: se non vuoto, l'ospite vede solo queste pagine (es. Anna Cibotti su A-C)."""
+    guest_pages: se non vuoto, l'ospite vede solo queste pagine (es. Anna Cibotti su A-C).
+    extra_guests: altri ospiti in sola lettura, [{"user", "password", "pages"}] (pages vuoto = tutte)."""
     app = FastAPI(title="pagine-agent")
     app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
     security = HTTPBasic(auto_error=False)
@@ -61,41 +70,64 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         ok_pass = secrets.compare_digest(password.encode(), auth_password.encode())
         return ok_user and ok_pass
 
+    # ospiti in sola lettura: il primo è GUEST_USER/GUEST_PASSWORD, gli altri da extra_guests
+    guests = []
+    if guest_user and guest_password:
+        guests.append((guest_user, guest_password, {t for t in (guest_pages or ()) if t in by_tag}))
+    for g in extra_guests or ():
+        if g.get("user") and g.get("password"):
+            guests.append((g["user"], g["password"], {t for t in g.get("pages", ()) if t in by_tag}))
+
     def guest_ok(username, password):
-        if not (guest_user and guest_password):
-            return False
-        ok_user = secrets.compare_digest(username.encode(), guest_user.encode())
-        ok_pass = secrets.compare_digest(password.encode(), guest_password.encode())
-        return ok_user and ok_pass
+        """Indice dell'ospite con queste credenziali, oppure None."""
+        for i, (user, pwd, _tags) in enumerate(guests):
+            ok_user = secrets.compare_digest(username.encode(), user.encode())
+            ok_pass = secrets.compare_digest(password.encode(), pwd.encode())
+            if ok_user and ok_pass:
+                return i
+        return None
 
     def cookie_role(request):
-        """'admin', 'guest' oppure None, dal cookie di sessione firmato."""
+        """('admin', None), ('guest', indice ospite) oppure (None, None), dal cookie firmato."""
         raw = request.cookies.get(SESSION_COOKIE, "")
         if "." not in raw:
-            return None
+            return None, None
         head, signature = raw.rsplit(".", 1)
-        role, expires = ("guest", head[1:]) if head.startswith("g") else ("admin", head)
+        guest = None
+        if head.startswith("g"):
+            role, rest = "guest", head[1:]
+            num, _, expires = rest.partition("-") if "-" in rest else ("0", "", rest)
+            if not num.isdigit() or int(num) >= len(guests):
+                return None, None
+            guest = int(num)
+        else:
+            role, expires = "admin", head
         if not expires.isdigit() or int(expires) < int(time.time()):
-            return None
-        key = guest_password if role == "guest" else auth_password
+            return None, None
+        key = guests[guest][1] if role == "guest" else auth_password
         if not key:
-            return None
+            return None, None
         expected = session_signature(key, expires, role)
-        return role if secrets.compare_digest(signature, expected) else None
-
-    guest_tags = {t for t in (guest_pages or ()) if t in by_tag}
+        return (role, guest) if secrets.compare_digest(signature, expected) else (None, None)
 
     def is_guest(request):
         return getattr(request.state, "role", "admin") == "guest"
 
+    def guest_tags_of(request):
+        """Pagine visibili all'ospite collegato (insieme vuoto = tutte)."""
+        i = getattr(request.state, "guest", None)
+        return guests[i][2] if is_guest(request) and i is not None else set()
+
     def visible_pages(request):
-        if is_guest(request) and guest_tags:
+        guest_tags = guest_tags_of(request)
+        if guest_tags:
             return [p for p in pages if p["tag"] in guest_tags]
         return pages
 
     def check_guest_scope(request):
         """Con guest_pages l'ospite vede solo quelle pagine: ogni percorso tranne la home deve nominarne una."""
-        if not (is_guest(request) and guest_tags) or request.url.path == "/":
+        guest_tags = guest_tags_of(request)
+        if not guest_tags or request.url.path == "/":
             return
         tag = request.path_params.get("tag") or request.query_params.get("tag", "")
         if request.url.path == "/calendario" and not tag:
@@ -107,13 +139,14 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         if credentials and credentials_ok(credentials.username, credentials.password):
             request.state.role = "admin"
             return
-        if credentials and guest_ok(credentials.username, credentials.password):
-            request.state.role = "guest"
+        guest = guest_ok(credentials.username, credentials.password) if credentials else None
+        if guest is not None:
+            request.state.role, request.state.guest = "guest", guest
             check_guest_scope(request)
             return
-        role = cookie_role(request)
+        role, guest = cookie_role(request)
         if role:
-            request.state.role = role
+            request.state.role, request.state.guest = role, guest
             check_guest_scope(request)
             return
         target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -130,9 +163,10 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
     @app.post("/login")
     def login_submit(username: str = Form(...), password: str = Form(...),
                      remember: str = Form(""), next_url: str = Form("/", alias="next")):
+        guest = None
         if credentials_ok(username, password):
             role = "admin"
-        elif guest_ok(username, password):
+        elif (guest := guest_ok(username, password)) is not None:
             role = "guest"
         else:
             return HTMLResponse(page_markup("Accesso", login_markup(next_url, "Utente o password errati."), music=False),
@@ -140,8 +174,8 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         days = 30 if remember else None
         lifetime = 30 * 24 * 3600 if remember else 12 * 3600
         expires = str(int(time.time()) + lifetime)
-        key = auth_password if role == "admin" else guest_password
-        head = expires if role == "admin" else "g" + expires
+        key = auth_password if role == "admin" else guests[guest][1]
+        head = expires if role == "admin" else (f"g{expires}" if guest == 0 else f"g{guest}-{expires}")
         response = RedirectResponse(safe_next(next_url), status_code=303)
         response.set_cookie(SESSION_COOKIE, f"{head}.{session_signature(key, expires, role)}",
                             httponly=True, secure=True, samesite="lax",
@@ -278,7 +312,7 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
                if p.get("home_image") else '<div class="band-img band-empty"></div>')
             + '</section>'
             for p in visible_pages(request))
-        roll = "" if (is_guest(request) and guest_tags) else roll_html()
+        roll = "" if guest_tags_of(request) else roll_html()
         logout = ('<form method="post" action="/logout"><button>Esci</button></form>')
         return page_html("Pagine", f'<style>{HOME_CSS}</style><div class="home-row"><div class="bands">{bands}</div>{roll}</div>{logout}')
 
@@ -1363,28 +1397,47 @@ def error_page(message, tag, giorno, status_code=409):
 def from_environment():
     """Costruisce l'app leggendo config/pages.json e le variabili d'ambiente."""
     import json
-    from webapp.stores import DriveMedia, DriveRegistry, GitHubState, drive_service
+    from webapp.stores import DriveMedia, DriveRegistry, GitHubState, RoutedState, drive_service
 
     with open("config/pages.json", encoding="utf-8") as handle:
         config = json.load(handle)
     service = drive_service(os.environ["GDRIVE_SA_JSON"])
-    state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
+    # una pagina con "drive_sa_env" usa il service account del suo agente (es. quello di Roberta):
+    # così non serve condividere la sua cartella Drive con il service account di questo portale
+    services = {}
+    for page in config["pages"]:
+        env = page.get("drive_sa_env")
+        if env and os.environ.get(env):
+            services[page["tag"]] = drive_service(os.environ[env])
+
+    def service_for(page):
+        return services.get(page["tag"], service)
+    default_state = GitHubState(os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPO"])
+    external = {}
+    for page in config["pages"]:
+        if page.get("state_repo"):
+            token = os.environ.get(page.get("state_token_env", ""), "")
+            if not token:
+                print(f"[{page['tag']}] manca {page.get('state_token_env')}: stato non leggibile")
+            external[page["tag"]] = GitHubState(token, page["state_repo"])
+    state = RoutedState(default_state, external)
     from webapp.pubblicazioni import PubblicazioniSource
     uscite = PubblicazioniSource(service, config["pubblicazioni_file_id"]).get
 
     def registry_for(page, file_name=None):
-        return DriveRegistry(service, page["drive_folder_id"], file_name or page["registry_file"])
+        return DriveRegistry(service_for(page), page["drive_folder_id"], file_name or page["registry_file"])
 
     def events_for(page):
-        return DriveRegistry(service, page["drive_folder_id"], "eventi.csv")
+        return DriveRegistry(service_for(page), page["drive_folder_id"], "eventi.csv")
 
     def media_for(page):
-        return DriveMedia(service, page["drive_folder_id"])
+        return DriveMedia(service_for(page), page["drive_folder_id"])
 
     return create_app(config["pages"], registry_for, state, timezone=config["timezone"],
                       auth_user=os.environ.get("APP_USER"), auth_password=os.environ.get("APP_PASSWORD"),
                       guest_user=os.environ.get("GUEST_USER"), guest_password=os.environ.get("GUEST_PASSWORD"),
                       guest_pages=[t.strip() for t in os.environ.get("GUEST_PAGES", "").split(",") if t.strip()],
+                      extra_guests=json.loads(os.environ.get("OSPITI_JSON") or "[]"),
                       media_for=media_for, uscite=uscite, events_for=events_for)
 
 
