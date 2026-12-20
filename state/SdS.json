@@ -25,8 +25,8 @@
     "status": "failed"
   },
   "354:Video:0": {
-    "error": "Facebook API 400: {\"error\":{\"message\":\"Error validating access token: The session is invalid because the user logged out.\",\"type\":\"OAuthException\",\"code\":190,\"error_subcode\":467,\"fbtrace_id\":\"A0ZKWbZUsjM8ldih_KUtLpU\"}}",
-    "last_attempt": "2026-12-20T17:31:31+00:00",
+    "error": "Facebook API 400: {\"error\":{\"message\":\"Error validating access token: The session is invalid because the user logged out.\",\"type\":\"OAuthException\",\"code\":190,\"error_subcode\":467,\"fbtrace_id\":\"AmgNDODyVc-bkKkpN_7uhnJ\"}}",
+    "last_attempt": "2026-12-20T18:01:41+00:00",
     "status": "failed"
   }
 }
