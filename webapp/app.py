@@ -881,37 +881,47 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
             return error_page(str(exc), tag, giorno)
         return RedirectResponse(f"/p/{tag}?giorno={giorno}", status_code=303)
 
-    ROW_MASK_LEFT = ("ORA", "TIPO", "MEDIA")
-    ROW_MASK_RIGHT = ("ARGOMENTO", "ROMANZO", "HASHTAGS", "PIATTAFORME", "LINK NEL PRIMO COMMENTO")
+    # Maschera di MODIFICA con il layout di A-C: una colonna, TIPO in cima, poi i campi uno sotto l'altro.
+    # Oltre ai campi di A-C restano quelli propri di queste pagine (ARGOMENTO, ROMANZO, MEDIA, PIATTAFORME).
+    ROW_MASK_FIELDS = (("ORA", "Ora (HH:MM)"), ("TESTO", "Testo"), ("HASHTAGS", "Hashtag"),
+                       ("LINK NEL PRIMO COMMENTO", "Link nel primo commento"), ("ARGOMENTO", "Argomento"),
+                       ("ROMANZO", "Romanzo"), ("MEDIA", "Media (vuoto = automatico)"),
+                       ("PIATTAFORME", "Piattaforme"))
     ROW_MASK_SAVED = ("ORA", "TIPO", "MEDIA", "ARGOMENTO", "ROMANZO", "HASHTAGS", "PIATTAFORME",
                       "LINK NEL PRIMO COMMENTO", "TESTO")
     ROW_MASK_READONLY = ("STATO", "POST_ID", "ERRORE", "ULTIMO_TENTATIVO")
 
-    def row_mask_html(tag, row, action, giorno):
+    def row_mask_html(tag, row, action, giorno, can_write=True):
         """Maschera di MODIFICA della riga: stessa per la pagina del giorno e per il registro programmazioni."""
-        def field(name, label=None):
+        current_tipo = row.data.get("TIPO", "")
+        tipo_options = "".join(
+            f'<option value="{t}"{" selected" if t == current_tipo else ""}>{t or "(vuoto)"}</option>'
+            for t in ("",) + TIPI)
+        inputs = [f'<p><label>TIPO<br><select name="TIPO">{tipo_options}</select></label></p>']
+        for name, label in ROW_MASK_FIELDS:
             value = row.data.get(name, "")
-            if name == "TIPO":
-                opts = "".join(f'<option value="{o}"{" selected" if value == o else ""}>{o or "(vuoto)"}</option>'
-                               for o in ("", "Post", "Video", "Testo"))
-                control = f'<select name="TIPO">{opts}</select>'
+            if name == "TESTO":
+                control = f'<textarea name="{h(name)}" rows="8" cols="70">{h(value)}</textarea>'
             else:
-                control = f'<input name="{h(name)}" value="{h(value)}">'
-            return f'<label>{h(label or name)}<br>{control}</label>'
-
-        left = "".join(field(n) for n in ROW_MASK_LEFT)
-        right = "".join(field(n) for n in ROW_MASK_RIGHT)
-        readonly = "".join(
-            f'<label>{h(n)}<br><input value="{h(row.data.get(n, ""))}" readonly></label>'
-            for n in ROW_MASK_READONLY)
-        return (f'<form method="post" action="{h(action)}" style="display:grid;'
-                f'grid-template-columns:1fr 1fr;gap:12px 24px;max-width:960px">'
+                control = f'<input name="{h(name)}" value="{h(value)}" size="70">'
+            inputs.append(f"<p><label>{h(label)}<br>{control}</label></p>")
+        inputs.append('<p class="mut">Stato (sola lettura): ' + " · ".join(
+            f'{h(n)} <input value="{h(row.data.get(n, ""))}" size="14" readonly>'
+            for n in ROW_MASK_READONLY) + '</p>')
+        form = (f'<form method="post" action="{h(action)}">'
                 f'<input type="hidden" name="giorno" value="{giorno}">'
-                f'<div style="display:grid;gap:10px">{left}{readonly}</div>'
-                f'<div style="display:grid;gap:10px">{right}</div>'
-                f'<label style="grid-column:1/3">TESTO<br>'
-                f'<textarea name="TESTO" rows="8" style="width:100%">{h(row.data.get("TESTO", ""))}</textarea></label>'
-                f'<div style="grid-column:1/3"><button>Salva</button></div></form>')
+                + "".join(inputs) + '<button>Salva</button></form>')
+        if can_write and row.kind in UPLOAD_FOLDERS:
+            accept = ",".join(UPLOAD_FOLDERS[row.kind][1])
+            form += (f'<h2>Media</h2>'
+                     f'<form method="post" action="/p/{h(tag)}/riga/{row.index}/media" '
+                     f'enctype="multipart/form-data">'
+                     f'<input type="hidden" name="giorno" value="{giorno}">'
+                     f'<input type="file" name="file" accept="{accept}" required> '
+                     f'<button>Carica e collega</button><br><small class="mut">'
+                     f'max 15 MB · il nome del file viene scelto dal sistema · '
+                     f'salva prima il TIPO se lo cambi</small></form>')
+        return form
 
     def row_mask_apply(row, form):
         """Applica i campi della maschera alla riga. Restituisce un messaggio d'errore o None."""
@@ -933,13 +943,14 @@ def create_app(pages, registry_for, state_store, timezone="Europe/Rome",
         return None
 
     @app.get("/p/{tag}/riga/{index}", response_class=HTMLResponse)
-    def edit_form(tag: str, index: int, giorno: int = 0, _=Depends(require_auth)):
+    def edit_form(tag: str, index: int, request: Request, giorno: int = 0, _=Depends(require_auth)):
         page = page_or_404(tag)
         header, rows, _md5 = load_registry(page)
         row = find_row(rows, index)
         day = giorno or row.day
+        can_write = getattr(request.state, "role", "admin") != "guest"
         form = (f'<h1>{h(tag)} · riga {index}</h1>'
-                + row_mask_html(tag, row, f"/p/{tag}/riga/{index}", day))
+                + row_mask_html(tag, row, f"/p/{tag}/riga/{index}", day, can_write))
         return page_html(f"{tag} riga {index}", form, theme=tag)
 
     @app.post("/p/{tag}/riga/{index}")

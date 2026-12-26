@@ -253,3 +253,14 @@ def test_maschera_modifica_stesso_layout_su_pagina_giorno_e_programmazioni():
                 "TESTO": "Nuovo", "ARGOMENTO": "Prova", "ROMANZO": "", "HASHTAGS": "", "PIATTAFORME": "facebook",
                 "MEDIA": "", "LINK NEL PRIMO COMMENTO": ""}, follow_redirects=False)
     assert "16:47" in files["reg2026.csv"].text and "Nuovo" in files["reg2026.csv"].text
+
+
+def test_maschera_modifica_layout_ac_con_upload_media():
+    righe = [_row("Post", "10:00", testo="Uno", giorno=350)]
+    client, _files = _client_programmazioni(righe)
+    for url in ("/p/CdL/riga/1?giorno=350", "/p/CdL/programmazioni/riga/1"):
+        testo = client.get(url, headers=CREDS).text
+        assert "Ora (HH:MM)" in testo and "Link nel primo commento" in testo
+        assert 'cols="70"' in testo and "grid-template-columns" not in testo
+        assert "Carica e collega" in testo and "/p/CdL/riga/1/media" in testo
+        assert testo.index('name="TIPO"') < testo.index('name="ORA"') < testo.index('name="TESTO"')
