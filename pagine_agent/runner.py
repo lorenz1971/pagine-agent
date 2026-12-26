@@ -20,10 +20,11 @@ from .state import PageState
 AI_FLAG_VALUES = ("sì", "si", "yes", "true", "1")
 
 
-KNOWN_PLATFORMS = ("facebook", "instagram")
+KNOWN_PLATFORMS = ("facebook", "instagram", "threads")
 
 
-def run_cycle(config, pages_cfg, sources, fb_factory, now=None, notify=None, ig_factory=None):
+def run_cycle(config, pages_cfg, sources, fb_factory, now=None, notify=None, ig_factory=None,
+              th_factory=None):
     """sources: {tag: fonte con csv_text() e media}; fb_factory(page) -> FacebookPage;
     ig_factory(page) -> InstagramPublisher, oppure None se la pagina non ha Instagram.
     Restituisce la lista di esiti (tag, giorno, tipo, esito)."""
@@ -70,6 +71,18 @@ def run_cycle(config, pages_cfg, sources, fb_factory, now=None, notify=None, ig_
                 if platform not in publishers:
                     if platform == "facebook":
                         publishers[platform] = fb_factory(page)
+                    elif platform == "threads":
+                        if th_factory is None or not page.get("threads_user_id"):
+                            state.set(key, status="skipped", error="Threads non configurato per questa pagina")
+                            results.append((tag, row.day, row.kind, "skipped-platform"))
+                            continue
+                        try:
+                            publishers[platform] = th_factory(page)
+                        except FacebookError as exc:
+                            # token mancante o non valido: fallisce solo Threads, non il ciclo
+                            results.append((tag, row.day, row.kind,
+                                            _fail(tag, key, state, now, str(exc), notify, row.day)))
+                            continue
                     elif ig_factory is None or not page.get("instagram_account_id"):
                         state.set(key, status="skipped", error="Instagram non configurato per questa pagina")
                         results.append((tag, row.day, row.kind, "skipped-platform"))
@@ -79,12 +92,50 @@ def run_cycle(config, pages_cfg, sources, fb_factory, now=None, notify=None, ig_
                 if platform == "facebook":
                     outcome = _publish_row(tag, key, row, occ, resolver, publishers[platform],
                                            state, now, notify)
+                elif platform == "threads":
+                    outcome = _publish_threads(tag, key, row, occ, resolver, source,
+                                               publishers[platform], state, now, notify)
                 else:
                     outcome = _publish_instagram(tag, key, row, occ, resolver, source,
                                                  publishers[platform], state, now, notify)
                 results.append((tag, row.day, row.kind, outcome))
         state.save()
     return results
+
+
+def _publish_threads(tag, key, row, occ, resolver, source, th, state, now, notify):
+    """Threads: testo da solo (Testo) o testo con immagine (Post, URL pubblico da Images su Drive)."""
+    day, kind, n = row.day, row.kind, occ[row.index]
+    if kind not in ("Post", "Testo"):
+        state.set(key, status="skipped", error=f"Threads non pubblica {kind.lower()} con questo agent")
+        return "skipped-platform"
+    text = row.text or resolver.text(day, n) or ""
+    if row.hashtags:
+        text = f"{text}\n\n{row.hashtags}" if text else row.hashtags
+    if not text.strip():
+        return _fail(tag, key, state, now, "Testo vuoto", notify, day)
+    url = None
+    if kind == "Post":
+        asset = resolver.media(day, kind, n, row.media)
+        if asset is None:
+            error = f"Media mancante per {kind} giorno {day}"
+            state.set(key, status="skipped", error=error)
+            _alert(notify, f"[{tag}] SALTATO su Threads giorno {day}: {error}")
+            return "skipped-missing-media"
+    try:
+        if kind == "Post":
+            url = source.public_url("Images", os.path.basename(asset.path))
+        post_id = th.publish(text, image_url=url)
+    except (FacebookError, MediaError, OSError) as exc:
+        return _fail(tag, key, state, now, f"Threads: {exc}", notify, day)
+    state.set(key, status="published", post_id=post_id, error="", last_attempt=_iso(now))
+    if row.first_comment:
+        try:
+            th.first_comment(post_id, row.first_comment)
+        except FacebookError as exc:
+            _alert(notify, f"[{tag}] risposta Threads non inviata (giorno {day}): {exc}")
+    _alert(notify, f"[{tag}] pubblicato su Threads giorno {day} ({kind}): post {post_id}")
+    return "published"
 
 
 def _publish_instagram(tag, key, row, occ, resolver, source, ig, state, now, notify):
