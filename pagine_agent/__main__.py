@@ -57,7 +57,10 @@ def main(argv=None):
 
     with open(args.config, encoding="utf-8") as handle:
         config = json.load(handle)
-    pages = [p for p in config["pages"] if not args.only or p["tag"] == args.only]
+    # le pagine con "state_repo" le pubblica l'agente del loro repository (es. SdV di Roberta):
+    # qui compaiono solo nel portale, il runner le salta per non pubblicare due volte
+    pages = [p for p in config["pages"] if not p.get("state_repo")
+             and (not args.only or p["tag"] == args.only)]
     if not pages:
         print("Nessuna pagina selezionata")
         return 1
